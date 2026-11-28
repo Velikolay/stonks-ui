@@ -1,6 +1,5 @@
 import { StatementType } from "@/lib/services/protocol";
-
-const API_BASE_URL = "http://localhost:8000";
+import { API_BASE_URL } from "@/lib/services/api-base";
 
 // In-memory cache (dedupes concurrent requests too)
 const availableMetricsCache = new Map<string, Promise<FinancialMetric[]>>();

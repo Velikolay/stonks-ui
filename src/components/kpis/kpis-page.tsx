@@ -1,0 +1,293 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+import {
+  Granularity,
+  GuidanceIssue,
+  KpiSeries,
+  KpisService,
+} from "@/lib/services/kpis";
+import { GuidanceTable } from "./guidance-table";
+import { KpiCard } from "./kpi-card";
+import { groupKpis, KpiGroup, latestFiscalYear, periodsOf } from "./kpi-model";
+
+interface KpisPageProps {
+  ticker: string;
+}
+
+/** Years of history shown; null is all of it. */
+const RANGES: Array<{ label: string; years: number | null }> = [
+  { label: "5 years", years: 5 },
+  { label: "10 years", years: 10 },
+  { label: "All", years: null },
+];
+
+const SECTIONS: Array<{ category: KpiGroup["category"]; title: string }> = [
+  { category: "operating", title: "Operating KPIs" },
+  { category: "non_gaap", title: "Non-GAAP measures" },
+];
+
+function Segmented<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: Array<{ value: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div
+      className="flex rounded-md border border-slate-200 p-0.5 dark:border-slate-700"
+      role="group"
+      aria-label={label}
+    >
+      {options.map(option => (
+        <button
+          key={option.value}
+          type="button"
+          onClick={() => onChange(option.value)}
+          aria-pressed={option.value === value}
+          className={cn(
+            "rounded px-3 py-1.5 text-sm",
+            option.value === value
+              ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+              : "text-slate-600 dark:text-slate-400"
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Keep the granularity in the URL, so a view can be linked to. */
+function writeGranularity(granularity: Granularity) {
+  const params = new URLSearchParams(window.location.search);
+  if (granularity === "quarterly") {
+    params.delete("granularity");
+  } else {
+    params.set("granularity", granularity);
+  }
+  const query = params.toString();
+  window.history.replaceState(
+    window.history.state,
+    "",
+    query ? `${window.location.pathname}?${query}` : window.location.pathname
+  );
+}
+
+export function KpisPage({ ticker }: KpisPageProps) {
+  // `?granularity=yearly` and `?cut=Geographical` open the page on that view.
+  const searchParams = useSearchParams();
+  const initialCut = searchParams.get("cut");
+  const [granularity, setGranularity] = useState<Granularity>(
+    searchParams.get("granularity") === "yearly" ? "yearly" : "quarterly"
+  );
+  const [range, setRange] = useState("10 years");
+  const [series, setSeries] = useState<KpiSeries[] | null>(null);
+  const [guidance, setGuidance] = useState<GuidanceIssue[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    KpisService.getKpis(ticker, granularity)
+      .then(data => {
+        if (!cancelled) setSeries(data);
+      })
+      .catch(() => {
+        if (!cancelled) setError(`Failed to load KPIs for ${ticker}`);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ticker, granularity]);
+
+  useEffect(() => {
+    let cancelled = false;
+    KpisService.getGuidance(ticker)
+      .then(data => {
+        if (!cancelled) setGuidance(data);
+      })
+      .catch(() => {
+        if (!cancelled) setGuidance([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ticker]);
+
+  const groups = useMemo(
+    () => (series ? groupKpis(series, granularity) : []),
+    [series, granularity]
+  );
+  const years = RANGES.find(r => r.label === range)?.years ?? null;
+  const latestYear = series ? latestFiscalYear(series) : null;
+  const fromFiscalYear =
+    years !== null && latestYear !== null ? latestYear - years + 1 : null;
+
+  // A KPI the company stopped reporting has nothing in a recent range; it is
+  // counted, not drawn as an empty card.
+  const inRange = (group: KpiGroup) =>
+    group.views.some(
+      view => periodsOf(view, granularity, fromFiscalYear).length > 0
+    );
+  const shown = groups.filter(inRange);
+  const hidden = groups.length - shown.length;
+
+  return (
+    <div className="container mx-auto px-4 py-8">
+      <div className="mx-auto max-w-6xl">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="mb-2 text-3xl font-bold text-slate-900 dark:text-slate-100">
+              {ticker} KPIs
+            </h1>
+            <p className="text-slate-600 dark:text-slate-400">
+              Operating KPIs, non-GAAP measures and guidance from earnings
+              releases, shareholder letters and IR documents. Every value links
+              to where it is printed.
+            </p>
+          </div>
+          <nav className="flex gap-4 text-sm text-slate-600 dark:text-slate-400">
+            <Link
+              className="underline underline-offset-2"
+              href={`/${ticker}/charts`}
+            >
+              Charts
+            </Link>
+            <Link
+              className="underline underline-offset-2"
+              href={`/${ticker}/statements`}
+            >
+              Statements
+            </Link>
+          </nav>
+        </div>
+
+        {/* One filter row; it scopes every chart below. */}
+        <div className="mb-6 flex flex-wrap gap-3">
+          <Segmented
+            label="Granularity"
+            value={granularity}
+            onChange={value => {
+              setGranularity(value);
+              writeGranularity(value);
+            }}
+            options={[
+              { value: "quarterly", label: "Quarterly" },
+              { value: "yearly", label: "Yearly" },
+            ]}
+          />
+          <Segmented
+            label="History"
+            value={range}
+            onChange={setRange}
+            options={RANGES.map(r => ({ value: r.label, label: r.label }))}
+          />
+        </div>
+
+        {error && (
+          <Card className="mb-6 border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950">
+            <CardContent className="pt-6">
+              <p className="text-red-600 dark:text-red-400">{error}</p>
+            </CardContent>
+          </Card>
+        )}
+
+        {series === null && loading && (
+          <p className="text-slate-600 dark:text-slate-400">Loading…</p>
+        )}
+
+        {series !== null && groups.length === 0 && !error && (
+          <Card>
+            <CardContent className="pt-6">
+              <p className="text-slate-600 dark:text-slate-400">
+                No KPIs have been collected for {ticker} yet.
+              </p>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* A refetch holds the previous render, dimmed, with no layout jump. */}
+        <div className={cn("space-y-10", loading && "opacity-60")}>
+          {SECTIONS.map(section => {
+            const cards = shown.filter(g => g.category === section.category);
+            if (!cards.length) return null;
+            return (
+              <section key={section.category}>
+                <h2 className="mb-4 text-xl font-semibold text-slate-900 dark:text-slate-100">
+                  {section.title}
+                </h2>
+                <div className="grid gap-6 lg:grid-cols-2">
+                  {cards.map(group => (
+                    <KpiCard
+                      key={`${group.kpi}-${granularity}`}
+                      group={group}
+                      granularity={granularity}
+                      fromFiscalYear={fromFiscalYear}
+                      initialCut={initialCut}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+
+          {hidden > 0 && (
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {hidden === 1
+                ? "1 KPI has no values in this range"
+                : `${hidden} KPIs have no values in this range`}
+              ; the company stopped reporting {hidden === 1 ? "it" : "them"}{" "}
+              earlier.{" "}
+              <button
+                type="button"
+                className="underline underline-offset-2"
+                onClick={() => setRange("All")}
+              >
+                Show all history
+              </button>
+            </p>
+          )}
+
+          {guidance.length > 0 && (
+            <section>
+              <Card>
+                <CardHeader>
+                  <CardTitle>Guidance</CardTitle>
+                  <CardDescription>
+                    What the company said it expected, when it said it, and the
+                    result. Hover a source link for the quoted sentence.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <GuidanceTable issues={guidance} />
+                </CardContent>
+              </Card>
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -154,6 +154,9 @@ export default async function Home() {
                   <Link href="/MSFT/charts">
                     <Button variant="outline">View MSFT Charts</Button>
                   </Link>
+                  <Link href="/NFLX/kpis">
+                    <Button variant="outline">View NFLX KPIs</Button>
+                  </Link>
                 </div>
               </CardContent>
             </Card>
