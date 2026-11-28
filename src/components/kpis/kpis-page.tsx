@@ -34,8 +34,29 @@ const RANGES: Array<{ label: string; years: number | null }> = [
 
 const SECTIONS: Array<{ category: KpiGroup["category"]; title: string }> = [
   { category: "operating", title: "Operating KPIs" },
+  { category: "engagement", title: "Engagement" },
+  { category: "retention", title: "Retention and churn" },
   { category: "non_gaap", title: "Non-GAAP measures" },
 ];
+
+/**
+ * The quarterly view also draws the KPIs a company publishes twice a year:
+ * they have no quarters, and leaving them out would hide them altogether.
+ */
+async function loadKpis(
+  ticker: string,
+  granularity: Granularity
+): Promise<KpiSeries[]> {
+  if (granularity !== "quarterly") {
+    return KpisService.getKpis(ticker, granularity);
+  }
+  const [quarterly, halfYearly] = await Promise.all([
+    KpisService.getKpis(ticker, "quarterly"),
+    KpisService.getKpis(ticker, "half_yearly").catch(() => []),
+  ]);
+  const quarterlyKpis = new Set(quarterly.map(s => s.kpi));
+  return [...quarterly, ...halfYearly.filter(s => !quarterlyKpis.has(s.kpi))];
+}
 
 function Segmented<T extends string>({
   label,
@@ -97,7 +118,12 @@ export function KpisPage({ ticker }: KpisPageProps) {
   const [granularity, setGranularity] = useState<Granularity>(
     searchParams.get("granularity") === "yearly" ? "yearly" : "quarterly"
   );
-  const [range, setRange] = useState("10 years");
+  // `?range=5`, `?range=10` or `?range=all`; ten years unless asked.
+  const [range, setRange] = useState(
+    () =>
+      RANGES.find(r => String(r.years ?? "all") === searchParams.get("range"))
+        ?.label ?? "10 years"
+  );
   const [series, setSeries] = useState<KpiSeries[] | null>(null);
   const [guidance, setGuidance] = useState<GuidanceIssue[]>([]);
   const [loading, setLoading] = useState(true);
@@ -107,7 +133,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    KpisService.getKpis(ticker, granularity)
+    loadKpis(ticker, granularity)
       .then(data => {
         if (!cancelled) setSeries(data);
       })

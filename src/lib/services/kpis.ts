@@ -2,6 +2,12 @@ import { API_BASE_URL } from "@/lib/services/api-base";
 
 export type Granularity = "quarterly" | "yearly";
 
+/**
+ * What the API holds. `half_yearly` is for KPIs a company publishes twice a
+ * year (Netflix's hours viewed); the page draws them in its quarterly view.
+ */
+export type ApiGranularity = Granularity | "half_yearly";
+
 /** How a KPI adds up over time, which decides how it is drawn. */
 export type Aggregation = "flow" | "stock" | "rate" | "average";
 
@@ -10,6 +16,8 @@ export interface KpiValue {
   period_end: string | null;
   fiscal_year: number;
   fiscal_quarter: number | null;
+  /** 1 or 2 on a half-yearly value: the first or second half of the year. */
+  fiscal_half?: number | null;
   /** `reported` as printed, or `calculated` from other printed values. */
   source_type: string;
   source_url: string;
@@ -22,7 +30,7 @@ export interface KpiValue {
 export interface KpiSeries {
   kpi: string;
   label: string;
-  category: "operating" | "non_gaap" | "anchor";
+  category: "operating" | "engagement" | "retention" | "non_gaap" | "anchor";
   unit: string;
   aggregation: Aggregation | null;
   axis: string;
@@ -62,7 +70,7 @@ export class KpisService {
   /** Every KPI series of a company: one per KPI and cut. */
   static async getKpis(
     ticker: string,
-    granularity: Granularity
+    granularity: ApiGranularity
   ): Promise<KpiSeries[]> {
     const url = new URL(`${API_BASE_URL}/kpis/`);
     url.searchParams.set("ticker", ticker);

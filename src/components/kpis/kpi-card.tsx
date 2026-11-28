@@ -144,6 +144,11 @@ export function KpiCard({
             <CardTitle className="text-base font-medium">
               {group.label}
             </CardTitle>
+            {group.halfYearly && (
+              <p className={cn("mt-0.5 text-xs", SECONDARY)}>
+                Published twice a year
+              </p>
+            )}
             {headline && (
               <div className="mt-1 flex flex-wrap items-baseline gap-x-3">
                 <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100">

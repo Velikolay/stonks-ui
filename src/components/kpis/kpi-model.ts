@@ -34,6 +34,8 @@ export interface KpiGroup {
   category: KpiSeries["category"];
   unit: string;
   aggregation: Aggregation | null;
+  /** True when the company publishes it twice a year, not every quarter. */
+  halfYearly: boolean;
   views: KpiView[];
 }
 
@@ -51,6 +53,15 @@ const AXIS_NAMES: Record<string, string> = {
 export const MAX_SERIES = 8;
 
 export function periodOf(value: KpiValue, granularity: Granularity): Period {
+  if (granularity === "quarterly" && value.fiscal_half) {
+    // A half closes the second or the fourth quarter, so it sits there on
+    // the quarterly timeline and a year earlier is four steps back.
+    return {
+      order: value.fiscal_year * 4 + value.fiscal_half * 2 - 1,
+      label: `H${value.fiscal_half} ${value.fiscal_year}`,
+      fiscalYear: value.fiscal_year,
+    };
+  }
   if (granularity === "quarterly" && value.fiscal_quarter) {
     return {
       order: value.fiscal_year * 4 + value.fiscal_quarter - 1,
@@ -124,6 +135,7 @@ export function groupKpis(
       category: first.category,
       unit: first.unit,
       aggregation: first.aggregation,
+      halfYearly: list.every(s => s.values.every(v => !!v.fiscal_half)),
       views,
     });
   }
