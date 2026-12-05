@@ -1,0 +1,87 @@
+import { API_BASE_URL } from "@/lib/services/api-base";
+
+export type Granularity = "quarterly" | "yearly";
+
+/**
+ * What the API holds. `half_yearly` is for KPIs a company publishes twice a
+ * year (Netflix's hours viewed); the page draws them in its quarterly view.
+ */
+export type ApiGranularity = Granularity | "half_yearly";
+
+/** How a KPI adds up over time, which decides how it is drawn. */
+export type Aggregation = "flow" | "stock" | "rate" | "average";
+
+export interface KpiValue {
+  value: number;
+  period_end: string | null;
+  fiscal_year: number;
+  fiscal_quarter: number | null;
+  /** 1 or 2 on a half-yearly value: the first or second half of the year. */
+  fiscal_half?: number | null;
+  /** `reported` as printed, or `calculated` from other printed values. */
+  source_type: string;
+  source_url: string;
+  /** The text that prints the value, or the arithmetic for a calculated one. */
+  source_quote: string;
+  /** `source_url` with a text fragment that scrolls to the quoted row. */
+  source_link: string;
+}
+
+export interface KpiSeries {
+  kpi: string;
+  label: string;
+  category: "operating" | "engagement" | "retention" | "non_gaap" | "anchor";
+  unit: string;
+  aggregation: Aggregation | null;
+  axis: string;
+  member: string;
+  values: KpiValue[];
+}
+
+export interface GuidanceIssue {
+  kpi: string;
+  label: string;
+  unit: string;
+  axis: string;
+  member: string;
+  fiscal_year: number;
+  fiscal_quarter: number | null;
+  issued_date: string;
+  low: number | null;
+  high: number | null;
+  point: number | null;
+  actual: number | null;
+  /** The last issue before the result came out. */
+  is_latest: boolean;
+  source_url: string;
+  source_quote: string;
+  source_link: string;
+}
+
+async function getJson<T>(url: URL, what: string): Promise<T> {
+  const response = await fetch(url.toString());
+  if (!response.ok) {
+    throw new Error(`Failed to load ${what}: ${response.statusText}`);
+  }
+  return (await response.json()) as T;
+}
+
+export class KpisService {
+  /** Every KPI series of a company: one per KPI and cut. */
+  static async getKpis(
+    ticker: string,
+    granularity: ApiGranularity
+  ): Promise<KpiSeries[]> {
+    const url = new URL(`${API_BASE_URL}/kpis/`);
+    url.searchParams.set("ticker", ticker);
+    url.searchParams.set("granularity", granularity);
+    return getJson<KpiSeries[]>(url, "KPIs");
+  }
+
+  /** Every guidance issue of a company, with the result it guided. */
+  static async getGuidance(ticker: string): Promise<GuidanceIssue[]> {
+    const url = new URL(`${API_BASE_URL}/kpis/guidance`);
+    url.searchParams.set("ticker", ticker);
+    return getJson<GuidanceIssue[]>(url, "guidance");
+  }
+}

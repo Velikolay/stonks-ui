@@ -1,6 +1,5 @@
 import { StatementType } from "@/lib/services/protocol";
-
-const API_BASE_URL = "http://localhost:8000";
+import { API_BASE_URL } from "@/lib/services/api-base";
 
 export interface ConceptNormalizationOverride {
   company_id: number;
