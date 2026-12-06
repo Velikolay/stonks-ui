@@ -20,6 +20,8 @@ export interface KpiValue {
   fiscal_half?: number | null;
   /** `reported` as printed, or `calculated` from other printed values. */
   source_type: string;
+  /** Where it was read: `xbrl`, `table`, `prose` or `calculated`. */
+  source_kind?: "xbrl" | "table" | "prose" | "calculated";
   source_url: string;
   /** The text that prints the value, or the arithmetic for a calculated one. */
   source_quote: string;
@@ -53,9 +55,13 @@ export interface GuidanceIssue {
   actual: number | null;
   /** The last issue before the result came out. */
   is_latest: boolean;
+  /** `table` for a forecast column, `extracted` for a figure read from prose. */
+  source?: string | null;
   source_url: string;
   source_quote: string;
   source_link: string;
+  category?: KpiSeries["category"] | null;
+  aggregation?: Aggregation | null;
 }
 
 async function getJson<T>(url: URL, what: string): Promise<T> {

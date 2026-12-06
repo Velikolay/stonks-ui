@@ -1,6 +1,8 @@
+import type { ReviewFact } from "@/lib/services/kpi-review";
 import type {
   Aggregation,
   Granularity,
+  GuidanceIssue,
   KpiSeries,
   KpiValue,
 } from "@/lib/services/kpis";
@@ -18,7 +20,9 @@ export interface ViewSeries {
   name: string;
   /** Position in the view's fixed member order: the series' color slot. */
   slot: number;
-  values: Map<number, KpiValue>;
+  /** Its results: the same map as `layers.result`. */
+  values: Map<number, PointValue>;
+  layers: Record<Layer, Map<number, PointValue>>;
 }
 
 /** A way to look at a KPI: its total, or its members on one axis. */
@@ -36,6 +40,8 @@ export interface KpiGroup {
   aggregation: Aggregation | null;
   /** True when the company publishes it twice a year, not every quarter. */
   halfYearly: boolean;
+  /** Whether half-year facts are drawn on its quarterly timeline. */
+  byHalves: boolean;
   views: KpiView[];
 }
 
@@ -76,70 +82,393 @@ export function periodOf(value: KpiValue, granularity: Granularity): Period {
   };
 }
 
-function viewSeries(
-  series: KpiSeries,
-  name: string,
-  slot: number,
-  granularity: Granularity
-): ViewSeries {
-  const values = new Map<number, KpiValue>();
-  for (const value of series.values) {
-    values.set(periodOf(value, granularity).order, value);
+/** A KPI's figure for one period, from one layer, with what to show of it. */
+export interface PointValue extends KpiValue {
+  /** A range's ends, for guidance given as one. */
+  low?: number | null;
+  high?: number | null;
+  issued_date?: string;
+  /** A prose fact's key, which locates it whatever its id. */
+  fact_key?: string;
+}
+
+/**
+ * What a figure is: a result as published, guidance for the period, or
+ * either one proposed by the model and not yet reviewed.
+ */
+export type Layer =
+  | "result"
+  | "guidance"
+  | "proposed_result"
+  | "proposed_guidance";
+
+export const LAYERS: Layer[] = [
+  "result",
+  "proposed_result",
+  "guidance",
+  "proposed_guidance",
+];
+
+export const LAYER_NAMES: Record<Layer, string> = {
+  result: "Result",
+  guidance: "Guidance",
+  proposed_result: "Proposed result",
+  proposed_guidance: "Proposed guidance",
+};
+
+export function isGuidanceLayer(layer: Layer): boolean {
+  return layer === "guidance" || layer === "proposed_guidance";
+}
+
+function emptyLayers(): Record<Layer, Map<number, PointValue>> {
+  return {
+    result: new Map(),
+    guidance: new Map(),
+    proposed_result: new Map(),
+    proposed_guidance: new Map(),
+  };
+}
+
+/** Guidance and proposals to draw beside a company's results. */
+export interface KpiExtras {
+  guidance?: GuidanceIssue[];
+  proposals?: ReviewFact[];
+  /**
+   * Accepted facts read from prose. Those the KPI tables do not hold yet
+   * (accepted since they were last rebuilt) are drawn on the accepted layers
+   * at once, so a decision shows before Apply.
+   */
+  accepted?: ReviewFact[];
+}
+
+/** One figure of a KPI on one cut, before it is placed on a series. */
+interface Placed {
+  kpi: string;
+  axis: string;
+  member: string;
+  layer: Layer;
+  value: PointValue;
+  /** Replaces a figure already placed for its period. */
+  wins: (current: PointValue) => boolean;
+}
+
+/** Whether a period of this span belongs on this granularity's timeline. */
+function onTimeline(
+  granularity: Granularity,
+  quarter: number | null,
+  months: number | null
+): boolean {
+  const yearly = quarter === null || months === 12;
+  return granularity === "yearly" ? yearly : !yearly;
+}
+
+function guidancePoint(issue: GuidanceIssue): PointValue | null {
+  const value =
+    issue.point ??
+    (issue.low !== null && issue.high !== null
+      ? (issue.low + issue.high) / 2
+      : (issue.low ?? issue.high));
+  if (value === null) return null;
+  return {
+    value,
+    low: issue.low,
+    high: issue.high,
+    period_end: null,
+    fiscal_year: issue.fiscal_year,
+    fiscal_quarter: issue.fiscal_quarter,
+    source_type: "guidance",
+    source_kind: issue.source === "table" ? "table" : "prose",
+    source_url: issue.source_url,
+    source_quote: issue.source_quote,
+    source_link: issue.source_link,
+    issued_date: issue.issued_date,
+  };
+}
+
+function proposalPoint(
+  fact: ReviewFact,
+  sourceType = "proposed"
+): PointValue | null {
+  const value =
+    fact.value ??
+    (fact.low !== null && fact.high !== null
+      ? (fact.low + fact.high) / 2
+      : (fact.low ?? fact.high));
+  if (value === null) return null;
+  const half = fact.period_months === 6 && fact.fiscal_quarter;
+  return {
+    value,
+    low: fact.low,
+    high: fact.high,
+    period_end: null,
+    fiscal_year: fact.fiscal_year,
+    fiscal_quarter: half ? null : fact.fiscal_quarter,
+    fiscal_half: half ? (fact.fiscal_quarter as number) / 2 : null,
+    source_type: sourceType,
+    source_kind: "prose",
+    source_url: fact.source_url,
+    source_quote: fact.quote,
+    source_link: fact.source_link,
+    issued_date: fact.issued_date,
+    fact_key: fact.fact_key,
+  };
+}
+
+/** Every figure to draw, results first, each with the layer it belongs to. */
+/**
+ * KPIs a half-year figure belongs on the quarterly timeline of: those whose
+ * results all come by halves, and those with no results to say otherwise. A
+ * half beside quarters would be drawn on its second quarter at about twice
+ * a quarter's size.
+ */
+function byHalves(all: KpiSeries[]): (kpi: string) => boolean {
+  const quarterly = new Set(
+    all.filter(s => s.values.some(v => !v.fiscal_half)).map(s => s.kpi)
+  );
+  return kpi => !quarterly.has(kpi);
+}
+
+/** Whether a half-year fact is drawn on this KPI's quarterly timeline. */
+export function halfFits(
+  fact: Pick<ReviewFact, "period_months">,
+  kpiByHalves: boolean
+): boolean {
+  return fact.period_months !== 6 || kpiByHalves;
+}
+
+function placeAll(
+  all: KpiSeries[],
+  granularity: Granularity,
+  extras: KpiExtras
+): Placed[] {
+  const placed: Placed[] = [];
+  const halves = byHalves(all);
+  for (const series of all) {
+    for (const value of series.values) {
+      placed.push({
+        kpi: series.kpi,
+        axis: series.axis,
+        member: series.member,
+        layer: "result",
+        value,
+        wins: () => true,
+      });
+    }
   }
-  return { name, slot, values };
+  // One guidance figure a period: the last issue before the result, else
+  // the latest issued so far.
+  for (const issue of extras.guidance ?? []) {
+    if (!onTimeline(granularity, issue.fiscal_quarter, null)) continue;
+    const value = guidancePoint(issue);
+    if (!value) continue;
+    placed.push({
+      kpi: issue.kpi,
+      axis: issue.axis,
+      member: issue.member,
+      layer: "guidance",
+      value,
+      wins: current =>
+        issue.is_latest || (current.issued_date ?? "") <= issue.issued_date,
+    });
+  }
+  // Several documents may propose one period; the latest is drawn and the
+  // review panel lists them all.
+  for (const fact of extras.proposals ?? []) {
+    if (
+      !onTimeline(granularity, fact.fiscal_quarter, fact.period_months) ||
+      !halfFits(fact, halves(fact.kpi))
+    ) {
+      continue;
+    }
+    const value = proposalPoint(fact);
+    if (!value) continue;
+    placed.push({
+      kpi: fact.kpi,
+      axis: fact.axis,
+      member: fact.member,
+      layer: fact.kind === "guidance" ? "proposed_guidance" : "proposed_result",
+      value,
+      wins: current => (current.issued_date ?? "") <= fact.issued_date,
+    });
+  }
+  // Accepted but not yet applied: guidance the tables hold no issue of from
+  // the same document, drawn by the rule of any issue (the latest issued); a
+  // result only where the period has none, since a table cell wins over
+  // prose when the tables are rebuilt.
+  const slot = (
+    kpi: string,
+    axis: string,
+    member: string,
+    year: number,
+    quarter: number | null
+  ) => `${kpi}|${axis}|${member}|${year}|${quarter ?? ""}`;
+  const issued = new Set(
+    (extras.guidance ?? []).map(
+      g =>
+        `${slot(g.kpi, g.axis, g.member, g.fiscal_year, g.fiscal_quarter)}|${g.source_url}`
+    )
+  );
+  const reported = new Set(
+    all.flatMap(s =>
+      s.values.map(v =>
+        slot(s.kpi, s.axis, s.member, v.fiscal_year, v.fiscal_quarter ?? null)
+      )
+    )
+  );
+  for (const fact of extras.accepted ?? []) {
+    const where = slot(
+      fact.kpi,
+      fact.axis,
+      fact.member,
+      fact.fiscal_year,
+      fact.fiscal_quarter
+    );
+    if (
+      fact.kind === "guidance"
+        ? issued.has(`${where}|${fact.source_url}`)
+        : reported.has(where)
+    ) {
+      continue;
+    }
+    if (
+      !onTimeline(granularity, fact.fiscal_quarter, fact.period_months) ||
+      !halfFits(fact, halves(fact.kpi))
+    ) {
+      continue;
+    }
+    const value = proposalPoint(fact, "accepted, not applied");
+    if (!value) continue;
+    const guidance = fact.kind === "guidance";
+    placed.push({
+      kpi: fact.kpi,
+      axis: fact.axis,
+      member: fact.member,
+      layer: guidance ? "guidance" : "result",
+      value,
+      wins: current =>
+        guidance && (current.issued_date ?? "") <= fact.issued_date,
+    });
+  }
+  return placed;
+}
+
+/** Where a KPI with no reported series gets its label and section from. */
+function describe(
+  kpi: string,
+  all: KpiSeries[],
+  extras: KpiExtras
+): Pick<KpiGroup, "label" | "category" | "unit" | "aggregation"> {
+  const series = all.find(s => s.kpi === kpi);
+  if (series) return series;
+  const issue = extras.guidance?.find(g => g.kpi === kpi);
+  const fact =
+    extras.proposals?.find(f => f.kpi === kpi) ??
+    extras.accepted?.find(f => f.kpi === kpi);
+  return {
+    label: issue?.label ?? fact?.label ?? kpi,
+    category: (issue?.category ??
+      fact?.category ??
+      "operating") as KpiGroup["category"],
+    unit: issue?.unit ?? fact?.unit ?? "count",
+    aggregation: (issue?.aggregation ??
+      fact?.aggregation ??
+      null) as Aggregation | null,
+  };
 }
 
 /**
  * One group per KPI: its total first, then one view per axis it is cut on.
  * Members are ordered by name, so a member keeps its color whatever the
- * range shown and whichever members report in it.
+ * range shown and whichever members report in it. Guidance and proposals
+ * join the series of their cut, so a KPI with nothing else still has a card.
  */
 export function groupKpis(
   all: KpiSeries[],
-  granularity: Granularity
+  granularity: Granularity,
+  extras: KpiExtras = {}
 ): KpiGroup[] {
-  const byKpi = new Map<string, KpiSeries[]>();
-  for (const series of all) {
-    if (!series.values.length) continue;
-    byKpi.set(series.kpi, [...(byKpi.get(series.kpi) ?? []), series]);
+  // kpi -> axis -> member -> layers
+  const tree = new Map<
+    string,
+    Map<string, Map<string, Record<Layer, Map<number, PointValue>>>>
+  >();
+  for (const p of placeAll(all, granularity, extras)) {
+    const axes = tree.get(p.kpi) ?? new Map();
+    tree.set(p.kpi, axes);
+    const members = axes.get(p.axis) ?? new Map();
+    axes.set(p.axis, members);
+    const layers = members.get(p.member) ?? emptyLayers();
+    members.set(p.member, layers);
+    const order = periodOf(p.value, granularity).order;
+    const current = layers[p.layer].get(order);
+    if (!current || p.wins(current)) layers[p.layer].set(order, p.value);
   }
+
+  const halves = byHalves(all);
   const groups: KpiGroup[] = [];
-  for (const [kpi, list] of byKpi) {
-    const first = list[0];
+  for (const [kpi, axes] of tree) {
+    const info = describe(kpi, all, extras);
     const views: KpiView[] = [];
-    const total = list.find(s => s.axis === "");
+    const total = axes.get("")?.get("");
     if (total) {
       views.push({
         id: "total",
         name: "Total",
-        series: [viewSeries(total, first.label, 0, granularity)],
+        series: [
+          { name: info.label, slot: 0, values: total.result, layers: total },
+        ],
       });
     }
-    const axes = [...new Set(list.map(s => s.axis).filter(Boolean))].sort();
-    for (const axis of axes) {
-      const members = list
-        .filter(s => s.axis === axis)
-        .sort((a, b) => a.member.localeCompare(b.member))
+    const named = [...axes.keys()].filter(Boolean).sort();
+    for (const axis of named) {
+      const members = [
+        ...(axes.get(axis) as Map<
+          string,
+          Record<Layer, Map<number, PointValue>>
+        >),
+      ]
+        .filter(([member]) => member)
+        // Members with results take the slots first, in name order, as they
+        // do without review: a member only guidance or a proposal names
+        // never moves a result member's colour or pushes it past the cap.
+        .sort(
+          (a, b) =>
+            Number(b[1].result.size > 0) - Number(a[1].result.size > 0) ||
+            a[0].localeCompare(b[0])
+        )
         .slice(0, MAX_SERIES);
+      if (!members.length) continue;
       views.push({
         id: axis,
         name: AXIS_NAMES[axis] ?? `By ${axis.toLowerCase()}`,
-        series: members.map((s, slot) =>
-          viewSeries(s, s.member, slot, granularity)
-        ),
+        series: members.map(([member, layers], slot) => ({
+          name: member,
+          slot,
+          values: layers.result,
+          layers,
+        })),
       });
     }
+    if (!views.length) continue;
+    const results = all.filter(s => s.kpi === kpi);
     groups.push({
       kpi,
-      label: first.label,
-      category: first.category,
-      unit: first.unit,
-      aggregation: first.aggregation,
-      halfYearly: list.every(s => s.values.every(v => !!v.fiscal_half)),
+      ...info,
+      halfYearly:
+        results.length > 0 &&
+        results.every(s => s.values.every(v => !!v.fiscal_half)),
+      byHalves: halves(kpi),
       views,
     });
   }
   return groups.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** The layers a view has figures in. */
+export function layersOf(view: KpiView): Layer[] {
+  return LAYERS.filter(layer =>
+    view.series.some(s => s.layers[layer].size > 0)
+  );
 }
 
 /**
@@ -156,20 +485,23 @@ export function chartForm(
   return aggregation === "flow" ? "bars" : "line";
 }
 
-/** The periods any series of the view reports, oldest first. */
+/** The periods any series of the view reports in the layers shown. */
 export function periodsOf(
   view: KpiView,
   granularity: Granularity,
-  fromFiscalYear: number | null
+  fromFiscalYear: number | null,
+  layers: Layer[] = LAYERS
 ): Period[] {
   const periods = new Map<number, Period>();
   for (const series of view.series) {
-    for (const value of series.values.values()) {
-      const period = periodOf(value, granularity);
-      if (fromFiscalYear !== null && period.fiscalYear < fromFiscalYear) {
-        continue;
+    for (const layer of layers) {
+      for (const value of series.layers[layer].values()) {
+        const period = periodOf(value, granularity);
+        if (fromFiscalYear !== null && period.fiscalYear < fromFiscalYear) {
+          continue;
+        }
+        periods.set(period.order, period);
       }
-      periods.set(period.order, period);
     }
   }
   return [...periods.values()].sort((a, b) => a.order - b.order);

@@ -20,6 +20,8 @@ import {
 import { GuidanceTable } from "./guidance-table";
 import { KpiCard } from "./kpi-card";
 import { groupKpis, KpiGroup, latestFiscalYear, periodsOf } from "./kpi-model";
+import { ReviewBar, UnchartedProposals } from "./review/review-sections";
+import { useKpiReview } from "./review/use-kpi-review";
 
 interface KpisPageProps {
   ticker: string;
@@ -37,6 +39,9 @@ const SECTIONS: Array<{ category: KpiGroup["category"]; title: string }> = [
   { category: "engagement", title: "Engagement" },
   { category: "retention", title: "Retention and churn" },
   { category: "non_gaap", title: "Non-GAAP measures" },
+  // Revenue, operating income and net income are drawn on the charts pages;
+  // here they have a card only for their guidance and proposals.
+  { category: "anchor", title: "Revenue and earnings guidance" },
 ];
 
 /**
@@ -128,6 +133,10 @@ export function KpisPage({ ticker }: KpisPageProps) {
   const [guidance, setGuidance] = useState<GuidanceIssue[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // `?review=1` shows proposed facts and data issues beside each KPI.
+  const review = useKpiReview(ticker, searchParams.get("review") === "1");
+  // Bumped once decisions are applied, to load the rebuilt tables.
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -146,7 +155,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [ticker, granularity]);
+  }, [ticker, granularity, version]);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,11 +169,16 @@ export function KpisPage({ ticker }: KpisPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [ticker]);
+  }, [ticker, version]);
 
+  const proposals = review?.proposals;
+  const accepted = review?.accepted;
   const groups = useMemo(
-    () => (series ? groupKpis(series, granularity) : []),
-    [series, granularity]
+    () =>
+      series
+        ? groupKpis(series, granularity, { guidance, proposals, accepted })
+        : [],
+    [series, granularity, guidance, proposals, accepted]
   );
   const years = RANGES.find(r => r.label === range)?.years ?? null;
   const latestYear = series ? latestFiscalYear(series) : null;
@@ -209,6 +223,14 @@ export function KpisPage({ ticker }: KpisPageProps) {
             </Link>
           </nav>
         </div>
+
+        {review && (
+          <ReviewBar
+            ticker={ticker}
+            review={review}
+            onApplied={() => setVersion(v => v + 1)}
+          />
+        )}
 
         {/* One filter row; it scopes every chart below. */}
         <div className="mb-6 flex flex-wrap gap-3">
@@ -272,6 +294,12 @@ export function KpisPage({ ticker }: KpisPageProps) {
                       granularity={granularity}
                       fromFiscalYear={fromFiscalYear}
                       initialCut={initialCut}
+                      review={review}
+                      onGranularityChange={value => {
+                        setGranularity(value);
+                        writeGranularity(value);
+                      }}
+                      onShowAllHistory={() => setRange("All")}
                     />
                   ))}
                 </div>
@@ -294,6 +322,19 @@ export function KpisPage({ ticker }: KpisPageProps) {
                 Show all history
               </button>
             </p>
+          )}
+
+          {review && (
+            <UnchartedProposals
+              review={review}
+              charted={
+                new Set(
+                  shown
+                    .filter(g => SECTIONS.some(s => s.category === g.category))
+                    .map(g => g.kpi)
+                )
+              }
+            />
           )}
 
           {guidance.length > 0 && (
