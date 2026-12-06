@@ -71,9 +71,11 @@ export function GuidanceTable({ issues }: { issues: GuidanceIssue[] }) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {ordered(issues).map(issue => (
+        {/* Two documents can issue the same figure on one day (a letter
+            and its forecast table), so the position keeps keys apart. */}
+        {ordered(issues).map((issue, index) => (
           <TableRow
-            key={`${issue.kpi}-${issue.member}-${target(issue)}-${issue.issued_date}`}
+            key={`${issue.kpi}-${issue.member}-${target(issue)}-${issue.issued_date}-${index}`}
           >
             <TableCell className="font-medium">
               {issue.label}

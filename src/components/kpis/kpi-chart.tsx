@@ -4,13 +4,23 @@ import { useMemo, useRef } from "react";
 import ReactECharts from "echarts-for-react";
 import type { EChartsOption } from "echarts";
 import { formatKpi } from "@/lib/format-kpi";
-import type { ChartForm, Period, ViewSeries } from "./kpi-model";
+import {
+  ChartForm,
+  isGuidanceLayer,
+  Layer,
+  LAYER_NAMES,
+  Period,
+  PointValue,
+  ViewSeries,
+} from "./kpi-model";
 import type { ChartTheme } from "./kpi-theme";
 
 interface KpiChartProps {
   form: ChartForm;
   periods: Period[];
   series: ViewSeries[];
+  /** The layers drawn: results, guidance, and proposals in review. */
+  layers: Layer[];
   unit: string;
   theme: ChartTheme;
   /** The period whose sources are shown under the chart. */
@@ -36,10 +46,48 @@ interface TooltipParam {
   seriesIndex: number;
 }
 
+/** A layer's own hue, where one series leaves color free to tell layers apart. */
+const LAYER_SLOTS: Record<Layer, number> = {
+  result: 0,
+  proposed_result: 6,
+  guidance: 3,
+  proposed_guidance: 4,
+};
+
+/**
+ * The color of a series in a layer. With one series each layer has its own
+ * hue; with members the hue is the member's, guidance is paler and a
+ * proposal is striped.
+ */
+export function layerColor(
+  theme: ChartTheme,
+  layer: Layer,
+  slot: number,
+  single: boolean
+): string {
+  return theme.series[
+    (single ? LAYER_SLOTS[layer] : slot) % theme.series.length
+  ];
+}
+
+export function formatPoint(value: PointValue, unit: string): string {
+  if (
+    value.low !== null &&
+    value.low !== undefined &&
+    value.high !== null &&
+    value.high !== undefined &&
+    value.low !== value.high
+  ) {
+    return `${formatKpi(value.low, unit)} – ${formatKpi(value.high, unit)}`;
+  }
+  return formatKpi(value.value, unit);
+}
+
 export function KpiChart({
   form,
   periods,
   series,
+  layers,
   unit,
   theme,
   selectedOrder,
@@ -83,16 +131,62 @@ export function KpiChart({
               },
             };
 
-    const chartSeries = series.map((s, index) => {
-      const color = theme.series[s.slot % theme.series.length];
-      const values = periods.map(p => s.values.get(p.order)?.value ?? null);
+    // One chart series per layer and member: a layer's members stack into
+    // one column, and the layers stand side by side.
+    // On a line, proposed results join the results' line: a proposal fills
+    // its period and only its dot and the segments touching it change
+    // color. A proposal for a period that has a result stays its own dot.
+    const joined =
+      !isBars &&
+      layers.includes("result") &&
+      layers.includes("proposed_result");
+    const conflicts = (s: ViewSeries) =>
+      [...s.layers.proposed_result.keys()].some(order => s.values.has(order));
+    const entries = layers.flatMap(layer =>
+      series
+        .filter(s => s.layers[layer].size > 0)
+        .filter(s => !(joined && layer === "proposed_result") || conflicts(s))
+        .map(s => ({ s, layer }))
+    );
+    /** The figure an entry draws for a period, and the layer it is from. */
+    const pointOf = (
+      s: ViewSeries,
+      layer: Layer,
+      order: number
+    ): { value: PointValue; layer: Layer } | null => {
+      if (joined && layer === "result") {
+        const result = s.values.get(order);
+        if (result) return { value: result, layer: "result" };
+        const proposal = s.layers.proposed_result.get(order);
+        return proposal ? { value: proposal, layer: "proposed_result" } : null;
+      }
+      if (joined && layer === "proposed_result" && !s.values.has(order)) {
+        return null;
+      }
+      const value = s.layers[layer].get(order);
+      return value ? { value, layer } : null;
+    };
+    const visualMaps: object[] = [];
+    const lastOfLayer = new Map(entries.map((e, i) => [e.layer, i]));
+
+    const chartSeries = entries.map(({ s, layer }, index) => {
+      const color = layerColor(theme, layer, s.slot, single);
+      const proposed =
+        layer === "proposed_result" || layer === "proposed_guidance";
+      const faded = !single && isGuidanceLayer(layer);
+      const values = periods.map(
+        p => pointOf(s, layer, p.order)?.value.value ?? null
+      );
+      const name =
+        layers.length > 1 ? `${s.name} · ${LAYER_NAMES[layer]}` : s.name;
       if (isBars) {
-        const top = form === "bars" || index === series.length - 1;
+        const top = form === "bars" || lastOfLayer.get(layer) === index;
         return {
-          name: s.name,
+          name,
           type: "bar" as const,
-          stack: form === "stacked" ? "total" : undefined,
+          stack: form === "stacked" ? layer : undefined,
           barMaxWidth: BAR_MAX_WIDTH,
+          barGap: "15%",
           // The data end is rounded and the baseline end square; stacked
           // segments are parted by a gap in the surface color, not a stroke.
           data: values.map(value => ({
@@ -108,6 +202,18 @@ export function KpiChart({
           })),
           itemStyle: {
             color,
+            opacity: faded ? 0.5 : 1,
+            ...(proposed && !single
+              ? {
+                  decal: {
+                    symbol: "rect",
+                    rotation: Math.PI / 4,
+                    dashArrayX: [1, 0],
+                    dashArrayY: [3, 3],
+                    color: theme.surface,
+                  },
+                }
+              : {}),
             ...(form === "stacked"
               ? { borderColor: theme.surface, borderWidth: 1 }
               : {}),
@@ -116,25 +222,93 @@ export function KpiChart({
           ...marker(index),
         };
       }
+      const result = layer === "result";
+      // The joined line: proposed points and the segments either side of
+      // them take the proposal's color.
+      let data: unknown[] = values;
+      if (joined && result) {
+        const proposalColor = single
+          ? layerColor(theme, "proposed_result", 0, true)
+          : `${color}66`;
+        const proposedAt = periods
+          .map((p, i) =>
+            pointOf(s, "result", p.order)?.layer === "proposed_result" ? i : -1
+          )
+          .filter(i => i >= 0);
+        data = values.map((value, i) =>
+          proposedAt.includes(i)
+            ? {
+                value,
+                symbol: "emptyCircle",
+                itemStyle: {
+                  color: proposalColor,
+                  borderColor: single ? proposalColor : color,
+                },
+              }
+            : value
+        );
+        if (proposedAt.length) {
+          visualMaps.push({
+            type: "piecewise",
+            show: false,
+            seriesIndex: index,
+            dimension: 0,
+            pieces: proposedAt.map(i => ({
+              gt: i - 1,
+              lt: i + 1,
+              color: proposalColor,
+            })),
+            outOfRange: { color },
+          });
+        }
+      }
+      const segmented =
+        joined &&
+        result &&
+        s.layers.proposed_result.size > 0 &&
+        data.some(d => typeof d === "object" && d !== null);
       return {
-        name: s.name,
+        name: joined && result ? s.name : name,
         type: "line" as const,
-        data: values,
-        connectNulls: false,
-        showSymbol: periods.length <= MARKERS_UP_TO,
-        symbol: "circle",
-        symbolSize: 8,
+        data,
+        // Guidance and proposals are sparse; a line joins what there is.
+        // Proposals beside a result are dots only.
+        connectNulls: !result,
+        showSymbol:
+          !result ||
+          periods.length <= MARKERS_UP_TO ||
+          (joined && s.layers.proposed_result.size > 0),
+        symbol: isGuidanceLayer(layer)
+          ? proposed
+            ? "emptyDiamond"
+            : "diamond"
+          : proposed
+            ? "emptyCircle"
+            : "circle",
+        symbolSize: result ? 8 : 9,
         lineStyle: {
-          width: 2,
-          color,
+          width: joined && layer === "proposed_result" ? 0 : 2,
+          // A joined line takes its colors from its visual map, segment by
+          // segment; a color here would paint over them.
+          ...(segmented ? {} : { color }),
+          opacity: faded ? 0.6 : 1,
+          type: result
+            ? ("solid" as const)
+            : proposed
+              ? ("dotted" as const)
+              : ("dashed" as const),
           cap: "round" as const,
           join: "round" as const,
         },
-        itemStyle: { color, borderColor: theme.surface, borderWidth: 2 },
+        itemStyle: {
+          color,
+          borderColor: proposed ? color : theme.surface,
+          borderWidth: 2,
+        },
         emphasis: { scale: false },
         // One line: its latest value rides the end of the line.
         endLabel: {
-          show: single,
+          show: single && result,
           color: theme.text,
           fontSize: 12,
           fontWeight: 600,
@@ -150,7 +324,7 @@ export function KpiChart({
       grid: {
         left: 4,
         // Room for the line's end label, or for the last period's label.
-        right: !isBars && single ? 64 : 24,
+        right: !isBars && single && layers.includes("result") ? 64 : 24,
         top: 12,
         bottom: 4,
         containLabel: true,
@@ -200,19 +374,23 @@ export function KpiChart({
           if (!period) return "";
           const rows = params
             .map(p => {
-              const s = series[p.seriesIndex];
-              const value = s?.values.get(period.order);
-              if (!s || !value) return "";
-              const color = theme.series[s.slot % theme.series.length];
+              const entry = entries[p.seriesIndex];
+              if (!entry) return "";
+              const { s } = entry;
+              const point = pointOf(s, entry.layer, period.order);
+              if (!point) return "";
+              const { value } = point;
+              const color = layerColor(theme, point.layer, s.slot, single);
               const key = `<span style="display:inline-block;width:12px;height:2px;border-radius:1px;background:${color};vertical-align:middle;margin-right:6px"></span>`;
-              const name = single
-                ? ""
-                : `<span style="color:${theme.textSecondary};margin-left:8px">${escapeHtml(s.name)}</span>`;
-              const note =
-                value.source_type === "calculated"
-                  ? `<span style="color:${theme.textSecondary};margin-left:8px">calculated</span>`
-                  : "";
-              return `<div style="margin-top:2px">${key}<strong>${formatKpi(value.value, unit)}</strong>${name}${note}</div>`;
+              const labels = [
+                single ? "" : s.name,
+                layers.length > 1 ? LAYER_NAMES[point.layer] : "",
+                value.source_type === "calculated" ? "calculated" : "",
+              ].filter(Boolean);
+              const name = labels.length
+                ? `<span style="color:${theme.textSecondary};margin-left:8px">${escapeHtml(labels.join(" · "))}</span>`
+                : "";
+              return `<div style="margin-top:2px">${key}<strong>${escapeHtml(formatPoint(value, unit))}</strong>${name}</div>`;
             })
             .filter(Boolean)
             .join("");
@@ -220,8 +398,9 @@ export function KpiChart({
         },
       },
       series: chartSeries,
+      ...(visualMaps.length ? { visualMap: visualMaps } : {}),
     } as EChartsOption;
-  }, [form, periods, series, unit, theme, selectedOrder]);
+  }, [form, periods, series, layers, unit, theme, selectedOrder]);
 
   return (
     <ReactECharts
