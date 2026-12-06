@@ -548,3 +548,64 @@ export function latestFiscalYear(all: KpiSeries[]): number | null {
   }
   return latest;
 }
+
+/** How recent and how long a KPI's record is: what its card is ordered by. */
+export interface Recency {
+  /** The latest period it reported, by period order; null when none. */
+  last: number | null;
+  /** How many periods it reported. */
+  count: number;
+  /** Whether those are results; a card with none goes by its guidance. */
+  fromResults: boolean;
+}
+
+export function recencyOf(group: KpiGroup, granularity: Granularity): Recency {
+  const results = new Set<number>();
+  const guidance = new Set<number>();
+  for (const view of group.views) {
+    for (const series of view.series) {
+      for (const layer of LAYERS) {
+        const orders = isGuidanceLayer(layer) ? guidance : results;
+        for (const value of series.layers[layer].values()) {
+          orders.add(periodOf(value, granularity).order);
+        }
+      }
+    }
+  }
+  const orders = results.size ? results : guidance;
+  let last: number | null = null;
+  for (const order of orders) if (last === null || order > last) last = order;
+  return { last, count: orders.size, fromResults: results.size > 0 };
+}
+
+/** The latest period any KPI reported a result for. */
+export function latestReported(recencies: Iterable<Recency>): number | null {
+  let latest: number | null = null;
+  for (const { last, fromResults } of recencies) {
+    if (fromResults && last !== null && (latest === null || last > latest)) {
+      latest = last;
+    }
+  }
+  return latest;
+}
+
+/** The most recently reported first, then the longest record. */
+export function byRecency(a: Recency, b: Recency): number {
+  const last = (b.last ?? -Infinity) - (a.last ?? -Infinity);
+  return last || b.count - a.count;
+}
+
+/** A KPI not reported for this long is folded away by default. */
+export const STALE_YEARS = 3;
+
+/** True when a KPI reported nothing in the last three years of the company's. */
+export function isStale(
+  recency: Recency,
+  latest: number | null,
+  granularity: Granularity
+): boolean {
+  if (latest === null) return false;
+  if (recency.last === null) return true;
+  const perYear = granularity === "quarterly" ? 4 : 1;
+  return recency.last <= latest - STALE_YEARS * perYear;
+}

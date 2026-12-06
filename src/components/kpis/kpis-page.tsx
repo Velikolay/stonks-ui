@@ -20,7 +20,17 @@ import {
 } from "@/lib/services/kpis";
 import { GuidanceTable } from "./guidance-table";
 import { KpiCard } from "./kpi-card";
-import { groupKpis, KpiGroup, latestFiscalYear, periodsOf } from "./kpi-model";
+import {
+  byRecency,
+  groupKpis,
+  isStale,
+  KpiGroup,
+  latestFiscalYear,
+  latestReported,
+  periodsOf,
+  recencyOf,
+  STALE_YEARS,
+} from "./kpi-model";
 import { ReviewBar, UnchartedProposals } from "./review/review-sections";
 import { useKpiReview } from "./review/use-kpi-review";
 
@@ -117,6 +127,16 @@ function writeGranularity(granularity: Granularity) {
   );
 }
 
+/** Whether a KPI has proposed facts waiting for review. */
+function hasProposals(group: KpiGroup): boolean {
+  return group.views.some(view =>
+    view.series.some(
+      s =>
+        s.layers.proposed_result.size > 0 || s.layers.proposed_guidance.size > 0
+    )
+  );
+}
+
 export function KpisPage({ ticker }: KpisPageProps) {
   // `?granularity=yearly` and `?cut=Geographical` open the page on that view.
   const searchParams = useSearchParams();
@@ -200,6 +220,30 @@ export function KpisPage({ ticker }: KpisPageProps) {
     );
   const shown = groups.filter(inRange);
   const hidden = groups.length - shown.length;
+
+  // Within a section, the most recently reported KPI first, then the one
+  // with the longest record. One the company has not reported for three
+  // years is folded under the section until opened.
+  const recency = useMemo(
+    () => new Map(groups.map(g => [g.kpi, recencyOf(g, granularity)])),
+    [groups, granularity]
+  );
+  const recencyOfGroup = (group: KpiGroup) =>
+    recency.get(group.kpi) ?? recencyOf(group, granularity);
+  const latestOrder = latestReported(recency.values());
+  // In review, a card with proposals stays open: folded, they would show
+  // nowhere, since the uncharted list skips every KPI that has a card.
+  const folds = (group: KpiGroup) =>
+    isStale(recencyOfGroup(group), latestOrder, granularity) &&
+    !(review && hasProposals(group));
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const toggle = (category: string) =>
+    setOpened(previous => {
+      const next = new Set(previous);
+      if (next.has(category)) next.delete(category);
+      else next.add(category);
+      return next;
+    });
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -286,31 +330,57 @@ export function KpisPage({ ticker }: KpisPageProps) {
         {/* A refetch holds the previous render, dimmed, with no layout jump. */}
         <div className={cn("space-y-10", loading && "opacity-60")}>
           {SECTIONS.map(section => {
-            const cards = shown.filter(g => g.category === section.category);
-            if (!cards.length) return null;
+            const inSection = shown
+              .filter(g => g.category === section.category)
+              .sort((a, b) => byRecency(recencyOfGroup(a), recencyOfGroup(b)));
+            if (!inSection.length) return null;
+            const current = inSection.filter(g => !folds(g));
+            const older = inSection.filter(folds);
+            const open = opened.has(section.category);
+            const grid = (cards: KpiGroup[]) => (
+              <div className="grid gap-6 lg:grid-cols-2">
+                {cards.map(group => (
+                  <KpiCard
+                    key={`${group.kpi}-${granularity}`}
+                    group={group}
+                    granularity={granularity}
+                    fromFiscalYear={fromFiscalYear}
+                    calendar={calendar}
+                    initialCut={initialCut}
+                    review={review}
+                    onGranularityChange={value => {
+                      setGranularity(value);
+                      writeGranularity(value);
+                    }}
+                    onShowAllHistory={() => setRange("All")}
+                  />
+                ))}
+              </div>
+            );
             return (
               <section key={section.category}>
                 <h2 className="mb-4 text-xl font-semibold text-slate-900 dark:text-slate-100">
                   {section.title}
                 </h2>
-                <div className="grid gap-6 lg:grid-cols-2">
-                  {cards.map(group => (
-                    <KpiCard
-                      key={`${group.kpi}-${granularity}`}
-                      group={group}
-                      granularity={granularity}
-                      fromFiscalYear={fromFiscalYear}
-                      calendar={calendar}
-                      initialCut={initialCut}
-                      review={review}
-                      onGranularityChange={value => {
-                        setGranularity(value);
-                        writeGranularity(value);
-                      }}
-                      onShowAllHistory={() => setRange("All")}
-                    />
-                  ))}
-                </div>
+                {current.length > 0 && grid(current)}
+                {/* The fold heads the older cards, opened or not. */}
+                {older.length > 0 && (
+                  <button
+                    type="button"
+                    className={cn(
+                      "text-sm text-slate-600 underline underline-offset-2 dark:text-slate-400",
+                      current.length > 0 && "mt-4",
+                      open && "mb-4"
+                    )}
+                    aria-expanded={open}
+                    onClick={() => toggle(section.category)}
+                  >
+                    {open ? "Hide" : "Show"}{" "}
+                    {older.length === 1 ? "1 KPI" : `${older.length} KPIs`} not
+                    reported in the last {STALE_YEARS} years
+                  </button>
+                )}
+                {open && older.length > 0 && grid(older)}
               </section>
             );
           })}
