@@ -1,6 +1,6 @@
 "use client";
 
-import { endLabel, fiscalLabel, periodLabel } from "@/lib/fiscal-period";
+import { endLabel, labelDates, periodLabel } from "@/lib/fiscal-period";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   FinancialData,
@@ -794,22 +794,25 @@ export function FinancialTable({
 
   // Create a map from fiscal_period_end to public_url for quick lookup
   const filingUrlMap = new Map<string, string>();
-  // And to the fiscal period the filing covers, which names the column.
-  const fiscalByDate = new Map<string, string>();
   filings.forEach(filing => {
     if (filing.public_url && filing.fiscal_period_end) {
       filingUrlMap.set(filing.fiscal_period_end, filing.public_url);
     }
-    if (filing.fiscal_period_end && filing.fiscal_year) {
-      fiscalByDate.set(
-        filing.fiscal_period_end,
-        fiscalLabel(
-          filing.fiscal_year,
-          data?.granularity === "quarterly" ? filing.fiscal_quarter : null
-        )
-      );
-    }
   });
+  // The fiscal period names the column: the filings give it, and their
+  // calendar gives it for a period no filing covers (one only a later
+  // filing's comparatives report).
+  const fiscalByDate = labelDates(
+    [
+      ...filings.map(filing => ({
+        fiscal_year: filing.fiscal_year ?? 0,
+        fiscal_quarter: filing.fiscal_quarter,
+        period_end: filing.fiscal_period_end,
+      })),
+      ...sortedDates.map(date => ({ fiscal_year: 0, period_end: date })),
+    ],
+    data?.granularity === "quarterly"
+  );
 
   // Helper function to get filing URL for a date
   const getFilingUrl = (date: string): string | null => {
@@ -824,7 +827,7 @@ export function FinancialTable({
   const formatDate = (dateString: string) => {
     const fiscal = fiscalByDate.get(dateString);
     const end = endLabel(dateString) ?? dateString;
-    if (!fiscal) return end;
+    if (!fiscal || fiscal === end) return end;
     return <span title={periodLabel(fiscal, end)}>{fiscal}</span>;
   };
 

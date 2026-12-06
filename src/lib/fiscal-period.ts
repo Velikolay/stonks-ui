@@ -38,18 +38,8 @@ export function fiscalLabel(
  * the month before's, as the company names it.
  */
 export function endLabel(periodEnd: string | null | undefined): string | null {
-  const match = periodEnd ? /^(\d{4})-(\d{2})-(\d{2})/.exec(periodEnd) : null;
-  if (!match) return null;
-  let year = Number(match[1]);
-  let month = Number(match[2]);
-  if (Number(match[3]) <= 7) {
-    month -= 1;
-    if (month === 0) {
-      month = 12;
-      year -= 1;
-    }
-  }
-  return `${MONTHS[month - 1]} ${year}`;
+  const end = endMonthOf(periodEnd);
+  return end ? `${MONTHS[end[1] - 1]} ${end[0]}` : null;
 }
 
 /** "Q1 FY27 · Sep 2026", or the fiscal label alone when the end is unknown. */
@@ -74,28 +64,38 @@ export interface FiscalCalendar {
 interface Dated {
   fiscal_year: number;
   fiscal_quarter?: number | null;
+  fiscal_half?: number | null;
   period_end?: string | null;
+}
+
+/** The year and month a period ends in, a first-week end read as the month before. */
+function endMonthOf(
+  periodEnd: string | null | undefined
+): [number, number] | null {
+  const match = periodEnd ? /^(\d{4})-(\d{2})-(\d{2})/.exec(periodEnd) : null;
+  if (!match) return null;
+  let year = Number(match[1]);
+  let month = Number(match[2]);
+  if (Number(match[3]) <= 7) {
+    month -= 1;
+    if (month === 0) {
+      month = 12;
+      year -= 1;
+    }
+  }
+  return [year, month];
 }
 
 /** The calendar the periods' own end dates show, the most common reading. */
 export function calendarOf(values: Iterable<Dated>): FiscalCalendar | null {
   const counts = new Map<string, number>();
   for (const value of values) {
-    const match = value.period_end
-      ? /^(\d{4})-(\d{2})-(\d{2})/.exec(value.period_end)
-      : null;
-    if (!match) continue;
-    const quarter = value.fiscal_quarter ?? 4;
-    let year = Number(match[1]);
-    let month = Number(match[2]);
-    // A 52/53-week year can end in the first days of the next month.
-    if (Number(match[3]) <= 7) {
-      month -= 1;
-      if (month === 0) {
-        month = 12;
-        year -= 1;
-      }
-    }
+    const end = endMonthOf(value.period_end);
+    if (!end) continue;
+    const quarter = value.fiscal_half
+      ? value.fiscal_half * 2
+      : (value.fiscal_quarter ?? 4);
+    const [year, month] = end;
     // Step forward to the year's last quarter.
     let endMonth = month + 3 * (4 - quarter);
     let endYear = year;
@@ -131,4 +131,79 @@ export function calendarEnd(
     year -= 1;
   }
   return `${MONTHS[month - 1]} ${year}`;
+}
+
+/**
+ * The fiscal label of a period that ends on `periodEnd`, read off the
+ * calendar; null when the date is not a quarter end on it.
+ */
+export function calendarLabel(
+  calendar: FiscalCalendar | null,
+  periodEnd: string,
+  quarterly: boolean
+): string | null {
+  const end = endMonthOf(periodEnd);
+  if (!calendar || !end) return null;
+  const [year, month] = end;
+  const before = (calendar.endMonth - month + 12) % 12;
+  if (before % 3 !== 0) return null;
+  const quarter = 4 - before / 3;
+  if (!quarterly && quarter !== 4) return null;
+  const fiscalYear =
+    year + (month > calendar.endMonth ? 1 : 0) + calendar.offset;
+  return fiscalLabel(fiscalYear, quarterly ? quarter : null);
+}
+
+/**
+ * A label for each period end, from the fiscal periods the rows report for
+ * it. The most common one wins, so a stray row filed under another quarter
+ * does not rename the period; a date no row names is read off the calendar
+ * the others show. Two dates never share a label, since a chart keys its
+ * categories by it: the date fewer rows name falls back to its end month.
+ */
+export function labelDates(
+  rows: Iterable<Dated>,
+  quarterly: boolean
+): Map<string, string> {
+  const votes = new Map<string, Map<string, number>>();
+  const all: Dated[] = [];
+  for (const row of rows) {
+    all.push(row);
+    if (!row.period_end) continue;
+    const byLabel = votes.get(row.period_end) ?? new Map<string, number>();
+    votes.set(row.period_end, byLabel);
+    // A year is named by its annual rows, not the quarters inside it.
+    if (!row.fiscal_year || (!quarterly && (row.fiscal_quarter ?? 4) !== 4)) {
+      continue;
+    }
+    const label = fiscalLabel(
+      row.fiscal_year,
+      quarterly ? row.fiscal_quarter : null
+    );
+    byLabel.set(label, (byLabel.get(label) ?? 0) + 1);
+  }
+  const calendar = calendarOf(all.filter(row => row.fiscal_year));
+  const chosen: Array<{ date: string; label: string; count: number }> = [];
+  for (const [date, byLabel] of votes) {
+    let label: string | null = null;
+    let count = 0;
+    for (const [candidate, n] of byLabel) {
+      if (n > count) [label, count] = [candidate, n];
+    }
+    label ??= calendarLabel(calendar, date, quarterly);
+    if (label) chosen.push({ date, label, count });
+  }
+  const owner = new Map<string, { date: string; count: number }>();
+  for (const entry of chosen) {
+    const held = owner.get(entry.label);
+    if (!held || entry.count > held.count) owner.set(entry.label, entry);
+  }
+  const labels = new Map<string, string>();
+  for (const { date, label } of chosen) {
+    labels.set(
+      date,
+      owner.get(label)?.date === date ? label : (endLabel(date) ?? date)
+    );
+  }
+  return labels;
 }
