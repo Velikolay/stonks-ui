@@ -1,5 +1,6 @@
 "use client";
 
+import { endLabel, fiscalLabel, periodLabel } from "@/lib/fiscal-period";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   FinancialData,
@@ -793,9 +794,20 @@ export function FinancialTable({
 
   // Create a map from fiscal_period_end to public_url for quick lookup
   const filingUrlMap = new Map<string, string>();
+  // And to the fiscal period the filing covers, which names the column.
+  const fiscalByDate = new Map<string, string>();
   filings.forEach(filing => {
     if (filing.public_url && filing.fiscal_period_end) {
       filingUrlMap.set(filing.fiscal_period_end, filing.public_url);
+    }
+    if (filing.fiscal_period_end && filing.fiscal_year) {
+      fiscalByDate.set(
+        filing.fiscal_period_end,
+        fiscalLabel(
+          filing.fiscal_year,
+          data?.granularity === "quarterly" ? filing.fiscal_quarter : null
+        )
+      );
     }
   });
 
@@ -807,18 +819,13 @@ export function FinancialTable({
     return null;
   };
 
-  // Format date for display
+  // A column is named by its fiscal period ("Q1 FY27"); hovering it shows the
+  // month it ends in.
   const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    if (data?.granularity === "yearly") {
-      return date.toLocaleDateString("en-US", {
-        year: "numeric",
-      });
-    }
-    return date.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "short",
-    });
+    const fiscal = fiscalByDate.get(dateString);
+    const end = endLabel(dateString) ?? dateString;
+    if (!fiscal) return end;
+    return <span title={periodLabel(fiscal, end)}>{fiscal}</span>;
   };
 
   // Create a hierarchical structure from the abstracts array

@@ -1,3 +1,9 @@
+import {
+  calendarEnd,
+  endLabel,
+  fiscalLabel,
+  type FiscalCalendar,
+} from "@/lib/fiscal-period";
 import type { ReviewFact } from "@/lib/services/kpi-review";
 import type {
   Aggregation,
@@ -11,7 +17,10 @@ import type {
 export interface Period {
   /** Sorts chronologically: fiscal year × 4 + quarter, or the fiscal year. */
   order: number;
+  /** The fiscal period: "Q1 FY27", "H1 FY27", "FY2027". */
   label: string;
+  /** The month it ends in, "Sep 2026", when the values or the calendar say. */
+  end: string | null;
   fiscalYear: number;
 }
 
@@ -58,27 +67,39 @@ const AXIS_NAMES: Record<string, string> = {
 /** The categorical palette holds eight hues; a ninth is never generated. */
 export const MAX_SERIES = 8;
 
-export function periodOf(value: KpiValue, granularity: Granularity): Period {
+export function periodOf(
+  value: KpiValue,
+  granularity: Granularity,
+  calendar: FiscalCalendar | null = null
+): Period {
+  const year = value.fiscal_year;
   if (granularity === "quarterly" && value.fiscal_half) {
     // A half closes the second or the fourth quarter, so it sits there on
     // the quarterly timeline and a year earlier is four steps back.
     return {
-      order: value.fiscal_year * 4 + value.fiscal_half * 2 - 1,
-      label: `H${value.fiscal_half} ${value.fiscal_year}`,
-      fiscalYear: value.fiscal_year,
+      order: year * 4 + value.fiscal_half * 2 - 1,
+      label: fiscalLabel(year, null, value.fiscal_half),
+      end:
+        endLabel(value.period_end) ??
+        calendarEnd(calendar, year, null, value.fiscal_half),
+      fiscalYear: year,
     };
   }
   if (granularity === "quarterly" && value.fiscal_quarter) {
     return {
-      order: value.fiscal_year * 4 + value.fiscal_quarter - 1,
-      label: `Q${value.fiscal_quarter} ${value.fiscal_year}`,
-      fiscalYear: value.fiscal_year,
+      order: year * 4 + value.fiscal_quarter - 1,
+      label: fiscalLabel(year, value.fiscal_quarter),
+      end:
+        endLabel(value.period_end) ??
+        calendarEnd(calendar, year, value.fiscal_quarter),
+      fiscalYear: year,
     };
   }
   return {
-    order: value.fiscal_year,
-    label: `FY${value.fiscal_year}`,
-    fiscalYear: value.fiscal_year,
+    order: year,
+    label: fiscalLabel(year),
+    end: endLabel(value.period_end) ?? calendarEnd(calendar, year),
+    fiscalYear: year,
   };
 }
 
@@ -490,17 +511,21 @@ export function periodsOf(
   view: KpiView,
   granularity: Granularity,
   fromFiscalYear: number | null,
-  layers: Layer[] = LAYERS
+  layers: Layer[] = LAYERS,
+  calendar: FiscalCalendar | null = null
 ): Period[] {
   const periods = new Map<number, Period>();
   for (const series of view.series) {
     for (const layer of layers) {
       for (const value of series.layers[layer].values()) {
-        const period = periodOf(value, granularity);
+        const period = periodOf(value, granularity, calendar);
         if (fromFiscalYear !== null && period.fiscalYear < fromFiscalYear) {
           continue;
         }
-        periods.set(period.order, period);
+        // A result's own end date beats one the calendar works out.
+        if (!periods.get(period.order)?.end || value.period_end) {
+          periods.set(period.order, period);
+        }
       }
     }
   }

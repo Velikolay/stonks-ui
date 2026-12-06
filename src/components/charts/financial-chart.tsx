@@ -1,5 +1,6 @@
 "use client";
 
+import { endLabel, fiscalLabel, periodLabel } from "@/lib/fiscal-period";
 import { useState } from "react";
 import ReactECharts from "echarts-for-react";
 import { FinancialData } from "@/lib/services/financial-data";
@@ -81,11 +82,30 @@ export function FinancialChart({
 }: FinancialChartProps) {
   const formatValue = (value: number) => formatChartAmount(value, data.unit);
 
-  const formatAxisDate = (date: string) =>
-    new Date(date).toLocaleDateString("en-US", {
-      year: "numeric",
-      month: data.granularity === "quarterly" ? "short" : undefined,
-    });
+  // Each period by its fiscal name ("Q1 FY27"); the tooltip adds the month it
+  // ends in. The label is also the category's key.
+  const fiscalByDate = new Map<string, string>();
+  for (const series of [...data.series, ...(data.total ? [data.total] : [])]) {
+    for (const point of series.data) {
+      if (point.fiscal_year && !fiscalByDate.has(point.date)) {
+        fiscalByDate.set(
+          point.date,
+          fiscalLabel(
+            point.fiscal_year,
+            data.granularity === "quarterly" ? point.fiscal_quarter : null
+          )
+        );
+      }
+    }
+  }
+  const formatAxisDate = (date: string) => {
+    return fiscalByDate.get(date) ?? endLabel(date) ?? date;
+  };
+  const tooltipDate = (date: string) => {
+    const fiscal = fiscalByDate.get(date);
+    const end = endLabel(date) ?? date;
+    return fiscal ? periodLabel(fiscal, end) : end;
+  };
 
   const fullStack = resolveDimensionStack(data, selectedDimension);
   const cutKey = fullStack.cuts.map(cut => cut.id).join("\n");
@@ -226,7 +246,7 @@ export function FinancialChart({
         const date = labelToDate.get(label);
         if (!date) return "";
         return renderTooltip({
-          label,
+          label: tooltipDate(date),
           leaves: stack.periods[date] ?? [],
           groups: legendGroups,
           conceptNames,

@@ -1,5 +1,6 @@
 "use client";
 
+import { calendarOf } from "@/lib/fiscal-period";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -180,6 +181,12 @@ export function KpisPage({ ticker }: KpisPageProps) {
         : [],
     [series, granularity, guidance, proposals, accepted]
   );
+  // Where a period's end month comes from when no result gives it: guidance
+  // for a quarter that has not ended yet.
+  const calendar = useMemo(
+    () => (series ? calendarOf(series.flatMap(s => s.values)) : null),
+    [series]
+  );
   const years = RANGES.find(r => r.label === range)?.years ?? null;
   const latestYear = series ? latestFiscalYear(series) : null;
   const fromFiscalYear =
@@ -293,6 +300,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
                       group={group}
                       granularity={granularity}
                       fromFiscalYear={fromFiscalYear}
+                      calendar={calendar}
                       initialCut={initialCut}
                       review={review}
                       onGranularityChange={value => {

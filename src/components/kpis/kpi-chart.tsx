@@ -1,5 +1,6 @@
 "use client";
 
+import { periodLabel } from "@/lib/fiscal-period";
 import { useMemo, useRef } from "react";
 import ReactECharts from "echarts-for-react";
 import type { EChartsOption } from "echarts";
@@ -394,7 +395,7 @@ export function KpiChart({
             })
             .filter(Boolean)
             .join("");
-          return `<div style="color:${theme.textSecondary}">${escapeHtml(period.label)}</div>${rows}<div style="color:${theme.textSecondary};margin-top:4px;font-size:11px">Click for the source</div>`;
+          return `<div style="color:${theme.textSecondary}">${escapeHtml(periodLabel(period.label, period.end))}</div>${rows}<div style="color:${theme.textSecondary};margin-top:4px;font-size:11px">Click for the source</div>`;
         },
       },
       series: chartSeries,

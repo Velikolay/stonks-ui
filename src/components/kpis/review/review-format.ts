@@ -1,3 +1,4 @@
+import { fiscalLabel } from "@/lib/fiscal-period";
 import { formatKpi } from "@/lib/format-kpi";
 import type { IssueReport, ReviewFact } from "@/lib/services/kpi-review";
 
@@ -16,12 +17,9 @@ export type Placement =
 /** The period a fact is for, labelled as the charts label theirs. */
 export function factPeriod(fact: ReviewFact): string {
   if (fact.period_months === 6 && fact.fiscal_quarter) {
-    return `H${fact.fiscal_quarter / 2} ${fact.fiscal_year}`;
+    return fiscalLabel(fact.fiscal_year, null, fact.fiscal_quarter / 2);
   }
-  if (fact.fiscal_quarter) {
-    return `Q${fact.fiscal_quarter} ${fact.fiscal_year}`;
-  }
-  return `FY${fact.fiscal_year}`;
+  return fiscalLabel(fact.fiscal_year, fact.fiscal_quarter);
 }
 
 /** A point, or a range's two ends. */

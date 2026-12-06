@@ -1,5 +1,6 @@
 "use client";
 
+import { type FiscalCalendar, periodLabel } from "@/lib/fiscal-period";
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, Flag } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,6 +32,8 @@ interface KpiCardProps {
   granularity: Granularity;
   /** Periods before this fiscal year are left out; null shows them all. */
   fromFiscalYear: number | null;
+  /** The company's fiscal calendar, for the end month of a period no result gives. */
+  calendar?: FiscalCalendar | null;
   /** The axis to open on where the KPI is cut by it, as `?cut=` asks. */
   initialCut?: string | null;
   /** Review mode: the KPI's proposals and issues; null when it is off. */
@@ -136,6 +139,7 @@ export function KpiCard({
   group,
   granularity,
   fromFiscalYear,
+  calendar = null,
   initialCut,
   review,
   onGranularityChange,
@@ -177,10 +181,10 @@ export function KpiCard({
       (shown === "guidance") === isGuidanceLayer(layer)
   );
   const periods = useMemo(
-    () => periodsOf(view, granularity, fromFiscalYear, layers),
+    () => periodsOf(view, granularity, fromFiscalYear, layers, calendar),
     // `layers` is rebuilt every render; its names are what matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view, granularity, fromFiscalYear, layers.join()]
+    [view, granularity, fromFiscalYear, layers.join(), calendar]
   );
   // The headline and the default selection are the latest result; guidance
   // runs past it into periods not yet reported.
@@ -363,7 +367,10 @@ export function KpiCard({
                 <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
                   {formatKpi(headline.value, group.unit)}
                 </span>
-                <span className={cn("text-sm", SECONDARY)}>
+                <span
+                  className={cn("text-sm", SECONDARY)}
+                  title={periodLabel(latest.label, latest.end)}
+                >
                   {latest.label}
                   {change && beforeLabel
                     ? ` · ${change} vs ${beforeLabel}`
@@ -510,6 +517,7 @@ export function KpiCard({
                         type="button"
                         className="underline-offset-2 hover:underline"
                         onClick={() => setSelectedOrder(period.order)}
+                        title={periodLabel(period.label, period.end)}
                       >
                         {period.label}
                       </button>
