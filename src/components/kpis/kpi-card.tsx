@@ -246,8 +246,22 @@ export function KpiCard({
   const beforeLabel = periods.find(
     p => p.order === yearEarlier(latest, granularity)
   )?.label;
+  // The table marks the first period on a split's new share count, as the
+  // chart does.
+  const splitAt = new Map<number, string>();
+  for (const mark of splitMarks) {
+    const first = periods.find(p => p.order >= mark.order);
+    if (first && first !== periods[0]) splitAt.set(first.order, mark.label);
+  }
+  // A per-share figure on either side of a split is on another share count:
+  // the change between them is the split, not the business, so none is shown.
+  const acrossSplit = splitMarks.some(
+    mark =>
+      mark.order > yearEarlier(latest, granularity) &&
+      mark.order <= latest.order
+  );
   const change =
-    headline && before
+    headline && before && !acrossSplit
       ? formatChange(headline.value, before.value, group.unit)
       : null;
 
@@ -354,7 +368,7 @@ export function KpiCard({
           : undefined,
       };
     }
-    if (!halfFits(fact, group.byHalves)) {
+    if (!halfFits(fact, group.quarterYears)) {
       return {
         onChart: false,
         reason: "a half year, and this KPI is drawn by quarter",
@@ -551,6 +565,11 @@ export function KpiCard({
                       >
                         {period.label}
                       </button>
+                      {splitAt.get(period.order) && (
+                        <span className={cn("ml-2 text-xs", SECONDARY)}>
+                          {splitAt.get(period.order)}
+                        </span>
+                      )}
                     </td>
                     {columns.map(({ s, layer }) => {
                       const value = s.layers[layer].get(period.order);

@@ -73,14 +73,19 @@ async function loadKpis(
   ]);
   // A series can change cadence (Netflix's hours viewed: quarters in its
   // 2011-2015 letters, halves from its 2023 engagement report), so a cut's
-  // halves join its quarters rather than being dropped beside them.
+  // halves join its quarters, but only in years with no quarter nor one
+  // beside them: a half beside quarters would take its second quarter's slot.
   const key = (s: KpiSeries) => `${s.kpi}|${s.axis}|${s.member}`;
   const halvesOf = new Map(halfYearly.map(s => [key(s), s]));
   const merged = quarterly.map(s => {
     const halves = halvesOf.get(key(s));
     if (!halves) return s;
     halvesOf.delete(key(s));
-    return { ...s, values: [...s.values, ...halves.values] };
+    const years = new Set(s.values.map(v => v.fiscal_year));
+    const apart = halves.values.filter(
+      v => ![-1, 0, 1].some(d => years.has(v.fiscal_year + d))
+    );
+    return { ...s, values: [...s.values, ...apart] };
   });
   return [...merged, ...halvesOf.values()];
 }

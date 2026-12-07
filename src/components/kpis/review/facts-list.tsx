@@ -113,7 +113,11 @@ function FactRow({
   // Rejecting asks why: the reasons are counted to find the next fix to the
   // extraction, and a reader can skip it.
   const [rejecting, setRejecting] = useState(false);
-  const period = factPeriod(fact);
+  // A segment's fact names its segment: one release can state the same KPI
+  // and period for several (Walmart U.S. and Sam's Club comparable sales).
+  const period = fact.member
+    ? `${factPeriod(fact)} · ${fact.member}`
+    : factPeriod(fact);
   const which = `${period} from the ${fact.document_type ?? "document"} of ${fact.issued_date}`;
   return (
     <li className="space-y-1 border-t border-slate-100 py-2 first:border-t-0 dark:border-slate-800">
