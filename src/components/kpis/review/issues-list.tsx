@@ -1,5 +1,6 @@
 "use client";
 
+import { fiscalLabel } from "@/lib/fiscal-period";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatKpi } from "@/lib/format-kpi";
@@ -13,9 +14,7 @@ const SECONDARY = "text-slate-600 dark:text-slate-400";
 
 function period(issue: DataIssue): string | null {
   if (!issue.fiscal_year) return null;
-  return issue.fiscal_quarter
-    ? `Q${issue.fiscal_quarter} ${issue.fiscal_year}`
-    : `FY${issue.fiscal_year}`;
+  return fiscalLabel(issue.fiscal_year, issue.fiscal_quarter);
 }
 
 /** Open issues, each with a way to close it once fixed or judged wrong. */

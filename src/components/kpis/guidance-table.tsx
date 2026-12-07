@@ -1,5 +1,6 @@
 "use client";
 
+import { fiscalLabel } from "@/lib/fiscal-period";
 import { ExternalLink } from "lucide-react";
 import {
   Table,
@@ -13,9 +14,7 @@ import { formatChange, formatKpi } from "@/lib/format-kpi";
 import type { GuidanceIssue } from "@/lib/services/kpis";
 
 function target(issue: GuidanceIssue): string {
-  return issue.fiscal_quarter
-    ? `Q${issue.fiscal_quarter} ${issue.fiscal_year}`
-    : `FY${issue.fiscal_year}`;
+  return fiscalLabel(issue.fiscal_year, issue.fiscal_quarter);
 }
 
 function guided(issue: GuidanceIssue): string {

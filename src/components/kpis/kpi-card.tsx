@@ -1,12 +1,13 @@
 "use client";
 
+import { type FiscalCalendar, periodLabel } from "@/lib/fiscal-period";
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, Flag } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { formatChange, formatKpi } from "@/lib/format-kpi";
-import type { Granularity } from "@/lib/services/kpis";
-import { formatPoint, KpiChart, layerColor } from "./kpi-chart";
+import type { Granularity, StockSplit } from "@/lib/services/kpis";
+import { formatPoint, KpiChart, layerColor, type SplitMark } from "./kpi-chart";
 import {
   chartForm,
   halfFits,
@@ -31,6 +32,10 @@ interface KpiCardProps {
   granularity: Granularity;
   /** Periods before this fiscal year are left out; null shows them all. */
   fromFiscalYear: number | null;
+  /** The company's fiscal calendar, for the end month of a period no result gives. */
+  calendar?: FiscalCalendar | null;
+  /** The company's stock splits, marked on a per-share KPI's chart. */
+  splits?: StockSplit[];
   /** The axis to open on where the KPI is cut by it, as `?cut=` asks. */
   initialCut?: string | null;
   /** Review mode: the KPI's proposals and issues; null when it is off. */
@@ -136,6 +141,8 @@ export function KpiCard({
   group,
   granularity,
   fromFiscalYear,
+  calendar = null,
+  splits = [],
   initialCut,
   review,
   onGranularityChange,
@@ -177,10 +184,37 @@ export function KpiCard({
       (shown === "guidance") === isGuidanceLayer(layer)
   );
   const periods = useMemo(
-    () => periodsOf(view, granularity, fromFiscalYear, layers),
+    () => periodsOf(view, granularity, fromFiscalYear, layers, calendar),
     // `layers` is rebuilt every render; its names are what matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view, granularity, fromFiscalYear, layers.join()]
+    [view, granularity, fromFiscalYear, layers.join(), calendar]
+  );
+  // A per-share figure is kept as first printed, so a split shows as a step;
+  // the chart marks where the share count changed.
+  const splitMarks = useMemo<SplitMark[]>(
+    () =>
+      group.unit !== "usd_per_share"
+        ? []
+        : splits.flatMap(split =>
+            split.fiscal_year === null
+              ? []
+              : [
+                  {
+                    order:
+                      granularity === "yearly"
+                        ? split.fiscal_year
+                        : split.fiscal_year * 4 +
+                          (split.fiscal_quarter ?? 4) -
+                          1,
+                    label: `${split.new_shares}:${split.old_shares} ${
+                      split.new_shares > split.old_shares
+                        ? "split"
+                        : "reverse split"
+                    }`,
+                  },
+                ]
+          ),
+    [group.unit, splits, granularity]
   );
   // The headline and the default selection are the latest result; guidance
   // runs past it into periods not yet reported.
@@ -212,8 +246,22 @@ export function KpiCard({
   const beforeLabel = periods.find(
     p => p.order === yearEarlier(latest, granularity)
   )?.label;
+  // The table marks the first period on a split's new share count, as the
+  // chart does.
+  const splitAt = new Map<number, string>();
+  for (const mark of splitMarks) {
+    const first = periods.find(p => p.order >= mark.order);
+    if (first && first !== periods[0]) splitAt.set(first.order, mark.label);
+  }
+  // A per-share figure on either side of a split is on another share count:
+  // the change between them is the split, not the business, so none is shown.
+  const acrossSplit = splitMarks.some(
+    mark =>
+      mark.order > yearEarlier(latest, granularity) &&
+      mark.order <= latest.order
+  );
   const change =
-    headline && before
+    headline && before && !acrossSplit
       ? formatChange(headline.value, before.value, group.unit)
       : null;
 
@@ -320,7 +368,7 @@ export function KpiCard({
           : undefined,
       };
     }
-    if (!halfFits(fact, group.byHalves)) {
+    if (!halfFits(fact, group.quarterYears)) {
       return {
         onChart: false,
         reason: "a half year, and this KPI is drawn by quarter",
@@ -363,7 +411,10 @@ export function KpiCard({
                 <span className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
                   {formatKpi(headline.value, group.unit)}
                 </span>
-                <span className={cn("text-sm", SECONDARY)}>
+                <span
+                  className={cn("text-sm", SECONDARY)}
+                  title={periodLabel(latest.label, latest.end)}
+                >
                   {latest.label}
                   {change && beforeLabel
                     ? ` · ${change} vs ${beforeLabel}`
@@ -510,9 +561,15 @@ export function KpiCard({
                         type="button"
                         className="underline-offset-2 hover:underline"
                         onClick={() => setSelectedOrder(period.order)}
+                        title={periodLabel(period.label, period.end)}
                       >
                         {period.label}
                       </button>
+                      {splitAt.get(period.order) && (
+                        <span className={cn("ml-2 text-xs", SECONDARY)}>
+                          {splitAt.get(period.order)}
+                        </span>
+                      )}
                     </td>
                     {columns.map(({ s, layer }) => {
                       const value = s.layers[layer].get(period.order);
@@ -540,6 +597,7 @@ export function KpiCard({
             theme={theme}
             selectedOrder={selected.order}
             onSelect={setSelectedOrder}
+            splits={splitMarks}
           />
         )}
 

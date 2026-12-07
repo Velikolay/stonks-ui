@@ -1,5 +1,6 @@
 "use client";
 
+import { periodLabel } from "@/lib/fiscal-period";
 import { useMemo, useRef } from "react";
 import ReactECharts from "echarts-for-react";
 import type { EChartsOption } from "echarts";
@@ -26,6 +27,14 @@ interface KpiChartProps {
   /** The period whose sources are shown under the chart. */
   selectedOrder: number | null;
   onSelect: (order: number) => void;
+  /** Where the share count changed, by period order, on a per-share chart. */
+  splits?: SplitMark[];
+}
+
+/** A stock split drawn at the first period on the new share count. */
+export interface SplitMark {
+  order: number;
+  label: string;
 }
 
 /** Bars never fill their slot; the leftover is air. */
@@ -92,6 +101,7 @@ export function KpiChart({
   theme,
   selectedOrder,
   onSelect,
+  splits = [],
 }: KpiChartProps) {
   // The click handler is attached once; it reads the current periods here.
   const live = useRef({ periods, onSelect });
@@ -102,12 +112,54 @@ export function KpiChart({
     const single = series.length === 1;
     const selectedLabel =
       periods.find(p => p.order === selectedOrder)?.label ?? null;
+    // A split is a dashed line at the first period on the new share count;
+    // the figures either side of it are as first printed. On bars it runs
+    // in the gap before that bar, since a line through a bar splits it: a
+    // category axis rounds a fractional index, so the gap is a position on
+    // a hidden value axis whose -0.5..n-0.5 matches the bars' slots.
+    const splitLines = splits.flatMap(split => {
+      const index = periods.findIndex(p => p.order >= split.order);
+      if (index <= 0) return [];
+      return [
+        {
+          xAxis: isBars ? index - 0.5 : periods[index].label,
+          label: {
+            show: true,
+            formatter: split.label,
+            position: "insideEndTop" as const,
+            color: theme.textSecondary,
+            fontSize: 10,
+          },
+          lineStyle: {
+            color: theme.textSecondary,
+            width: 1,
+            type: "dashed" as const,
+          },
+        },
+      ];
+    });
+    const gapLines = isBars ? splitLines : [];
     // The selected period: a band behind its bar, or a hairline through
     // its point. A line drawn over a bar would split the bar in two.
-    const marker = (index: number) =>
-      index !== 0 || !selectedLabel
-        ? {}
-        : isBars
+    const marker = (index: number) => {
+      if (index !== 0) return {};
+      const selectedLine =
+        selectedLabel && !isBars
+          ? [
+              {
+                xAxis: selectedLabel,
+                label: { show: false },
+                lineStyle: {
+                  color: theme.axis,
+                  width: 1,
+                  type: "solid" as const,
+                },
+              },
+            ]
+          : [];
+      const lines = [...selectedLine, ...(isBars ? [] : splitLines)];
+      return {
+        ...(selectedLabel && isBars
           ? {
               markArea: {
                 silent: true,
@@ -116,20 +168,19 @@ export function KpiChart({
                 data: [[{ xAxis: selectedLabel }, { xAxis: selectedLabel }]],
               },
             }
-          : {
+          : {}),
+        ...(lines.length
+          ? {
               markLine: {
                 silent: true,
                 symbol: "none",
                 animation: false,
-                label: { show: false },
-                lineStyle: {
-                  color: theme.axis,
-                  width: 1,
-                  type: "solid" as const,
-                },
-                data: [{ xAxis: selectedLabel }],
+                data: lines,
               },
-            };
+            }
+          : {}),
+      };
+    };
 
     // One chart series per layer and member: a layer's members stack into
     // one column, and the layers stand side by side.
@@ -329,17 +380,29 @@ export function KpiChart({
         bottom: 4,
         containLabel: true,
       },
-      xAxis: {
-        type: "category",
-        data: periods.map(p => p.label),
-        axisTick: { show: false },
-        axisLine: { lineStyle: { color: theme.axis } },
-        axisLabel: {
-          color: theme.textSecondary,
-          fontSize: 11,
-          hideOverlap: true,
+      xAxis: [
+        {
+          type: "category",
+          data: periods.map(p => p.label),
+          axisTick: { show: false },
+          axisLine: { lineStyle: { color: theme.axis } },
+          axisLabel: {
+            color: theme.textSecondary,
+            fontSize: 11,
+            hideOverlap: true,
+          },
         },
-      },
+        ...(gapLines.length
+          ? [
+              {
+                type: "value" as const,
+                show: false,
+                min: -0.5,
+                max: periods.length - 0.5,
+              },
+            ]
+          : []),
+      ],
       yAxis: {
         type: "value",
         // A line may leave zero to show its movement; a bar's length is its
@@ -394,13 +457,30 @@ export function KpiChart({
             })
             .filter(Boolean)
             .join("");
-          return `<div style="color:${theme.textSecondary}">${escapeHtml(period.label)}</div>${rows}<div style="color:${theme.textSecondary};margin-top:4px;font-size:11px">Click for the source</div>`;
+          return `<div style="color:${theme.textSecondary}">${escapeHtml(periodLabel(period.label, period.end))}</div>${rows}<div style="color:${theme.textSecondary};margin-top:4px;font-size:11px">Click for the source</div>`;
         },
       },
-      series: chartSeries,
+      series: gapLines.length
+        ? [
+            ...chartSeries,
+            // Carries the split lines that sit between bars; it draws no data.
+            {
+              type: "line" as const,
+              xAxisIndex: 1,
+              data: [],
+              silent: true,
+              markLine: {
+                silent: true,
+                symbol: "none",
+                animation: false,
+                data: gapLines,
+              },
+            },
+          ]
+        : chartSeries,
       ...(visualMaps.length ? { visualMap: visualMaps } : {}),
     } as EChartsOption;
-  }, [form, periods, series, layers, unit, theme, selectedOrder]);
+  }, [form, periods, series, layers, unit, theme, selectedOrder, splits]);
 
   return (
     <ReactECharts
@@ -416,7 +496,12 @@ export function KpiChart({
           .on("click", (event: { offsetX: number; offsetY: number }) => {
             const point = [event.offsetX, event.offsetY];
             if (!chart.containPixel("grid", point)) return;
-            const [index] = chart.convertFromPixel("grid", point) as number[];
+            // The category axis, not the grid: a bar chart with a split has a
+            // second, hidden x axis for the split lines.
+            const index = chart.convertFromPixel(
+              { xAxisIndex: 0 },
+              event.offsetX
+            ) as number;
             const period = live.current.periods[Math.round(index)];
             if (period) live.current.onSelect(period.order);
           });

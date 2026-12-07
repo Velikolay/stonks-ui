@@ -14,6 +14,7 @@ interface RawFinancialMetric {
 interface RawMetricValue {
   period_end: string;
   value: string | number;
+  fiscal_year?: number;
   fiscal_quarter?: number;
 }
 
@@ -61,6 +62,7 @@ function parseMetricSeries(raw: RawMetricSeries[]): FinancialDataSeries[] {
         typeof value.value === "number"
           ? value.value
           : parseFloat(value.value) || 0,
+      fiscal_year: value.fiscal_year,
       fiscal_quarter: value.fiscal_quarter,
     }));
 
@@ -105,6 +107,8 @@ export interface DimensionBreakdown {
 export interface FinancialDataPoint {
   date: string;
   value: number;
+  /** Absent from a short response; the filings give it instead. */
+  fiscal_year?: number;
   fiscal_quarter?: number;
 }
 

@@ -1,8 +1,15 @@
+import {
+  calendarEnd,
+  endLabel,
+  fiscalLabel,
+  type FiscalCalendar,
+} from "@/lib/fiscal-period";
 import type { ReviewFact } from "@/lib/services/kpi-review";
 import type {
   Aggregation,
   Granularity,
   GuidanceIssue,
+  KpiSection,
   KpiSeries,
   KpiValue,
 } from "@/lib/services/kpis";
@@ -11,7 +18,10 @@ import type {
 export interface Period {
   /** Sorts chronologically: fiscal year × 4 + quarter, or the fiscal year. */
   order: number;
+  /** The fiscal period: "Q1 FY27", "H1 FY27", "FY2027". */
   label: string;
+  /** The month it ends in, "Sep 2026", when the values or the calendar say. */
+  end: string | null;
   fiscalYear: number;
 }
 
@@ -36,12 +46,18 @@ export interface KpiGroup {
   kpi: string;
   label: string;
   category: KpiSeries["category"];
+  /** The page section it is in, and its place there (null: by recency). */
+  group: KpiSection;
+  displayOrder: number | null;
   unit: string;
   aggregation: Aggregation | null;
   /** True when the company publishes it twice a year, not every quarter. */
   halfYearly: boolean;
-  /** Whether half-year facts are drawn on its quarterly timeline. */
-  byHalves: boolean;
+  /**
+   * The fiscal years its results come by quarter: a half-year fact of such a
+   * year, or of a year beside one, is not drawn on the quarterly timeline.
+   */
+  quarterYears: ReadonlySet<number>;
   views: KpiView[];
 }
 
@@ -58,27 +74,39 @@ const AXIS_NAMES: Record<string, string> = {
 /** The categorical palette holds eight hues; a ninth is never generated. */
 export const MAX_SERIES = 8;
 
-export function periodOf(value: KpiValue, granularity: Granularity): Period {
+export function periodOf(
+  value: KpiValue,
+  granularity: Granularity,
+  calendar: FiscalCalendar | null = null
+): Period {
+  const year = value.fiscal_year;
   if (granularity === "quarterly" && value.fiscal_half) {
     // A half closes the second or the fourth quarter, so it sits there on
     // the quarterly timeline and a year earlier is four steps back.
     return {
-      order: value.fiscal_year * 4 + value.fiscal_half * 2 - 1,
-      label: `H${value.fiscal_half} ${value.fiscal_year}`,
-      fiscalYear: value.fiscal_year,
+      order: year * 4 + value.fiscal_half * 2 - 1,
+      label: fiscalLabel(year, null, value.fiscal_half),
+      end:
+        endLabel(value.period_end) ??
+        calendarEnd(calendar, year, null, value.fiscal_half),
+      fiscalYear: year,
     };
   }
   if (granularity === "quarterly" && value.fiscal_quarter) {
     return {
-      order: value.fiscal_year * 4 + value.fiscal_quarter - 1,
-      label: `Q${value.fiscal_quarter} ${value.fiscal_year}`,
-      fiscalYear: value.fiscal_year,
+      order: year * 4 + value.fiscal_quarter - 1,
+      label: fiscalLabel(year, value.fiscal_quarter),
+      end:
+        endLabel(value.period_end) ??
+        calendarEnd(calendar, year, value.fiscal_quarter),
+      fiscalYear: year,
     };
   }
   return {
-    order: value.fiscal_year,
-    label: `FY${value.fiscal_year}`,
-    fiscalYear: value.fiscal_year,
+    order: year,
+    label: fiscalLabel(year),
+    end: endLabel(value.period_end) ?? calendarEnd(calendar, year),
+    fiscalYear: year,
   };
 }
 
@@ -176,6 +204,7 @@ function guidancePoint(issue: GuidanceIssue): PointValue | null {
     period_end: null,
     fiscal_year: issue.fiscal_year,
     fiscal_quarter: issue.fiscal_quarter,
+    source: issue.source === "table" ? "table" : "extracted",
     source_type: "guidance",
     source_kind: issue.source === "table" ? "table" : "prose",
     source_url: issue.source_url,
@@ -204,6 +233,7 @@ function proposalPoint(
     fiscal_year: fact.fiscal_year,
     fiscal_quarter: half ? null : fact.fiscal_quarter,
     fiscal_half: half ? (fact.fiscal_quarter as number) / 2 : null,
+    source: "extracted",
     source_type: sourceType,
     source_kind: "prose",
     source_url: fact.source_url,
@@ -216,24 +246,35 @@ function proposalPoint(
 
 /** Every figure to draw, results first, each with the layer it belongs to. */
 /**
- * KPIs a half-year figure belongs on the quarterly timeline of: those whose
- * results all come by halves, and those with no results to say otherwise. A
- * half beside quarters would be drawn on its second quarter at about twice
- * a quarter's size.
+ * Each KPI's fiscal years with a quarterly result. A KPI can change cadence
+ * (Netflix's hours viewed: quarters in 2011-2015, halves from 2023), so a
+ * half-year figure is placed by year: beside quarters it would be drawn on
+ * its second quarter at about twice a quarter's size, as the refresh's own
+ * half-year rows avoid.
  */
-function byHalves(all: KpiSeries[]): (kpi: string) => boolean {
-  const quarterly = new Set(
-    all.filter(s => s.values.some(v => !v.fiscal_half)).map(s => s.kpi)
-  );
-  return kpi => !quarterly.has(kpi);
+function quarterYearsOf(
+  all: KpiSeries[]
+): (kpi: string) => ReadonlySet<number> {
+  const years = new Map<string, Set<number>>();
+  for (const s of all) {
+    for (const v of s.values) {
+      if (!v.fiscal_quarter || v.fiscal_half) continue;
+      if (!years.has(s.kpi)) years.set(s.kpi, new Set());
+      years.get(s.kpi)!.add(v.fiscal_year);
+    }
+  }
+  const none: ReadonlySet<number> = new Set();
+  return kpi => years.get(kpi) ?? none;
 }
 
 /** Whether a half-year fact is drawn on this KPI's quarterly timeline. */
 export function halfFits(
-  fact: Pick<ReviewFact, "period_months">,
-  kpiByHalves: boolean
+  fact: Pick<ReviewFact, "period_months" | "fiscal_year">,
+  quarterYears: ReadonlySet<number>
 ): boolean {
-  return fact.period_months !== 6 || kpiByHalves;
+  if (fact.period_months !== 6) return true;
+  const year = fact.fiscal_year;
+  return ![year - 1, year, year + 1].some(y => quarterYears.has(y));
 }
 
 function placeAll(
@@ -242,7 +283,7 @@ function placeAll(
   extras: KpiExtras
 ): Placed[] {
   const placed: Placed[] = [];
-  const halves = byHalves(all);
+  const halves = quarterYearsOf(all);
   for (const series of all) {
     for (const value of series.values) {
       placed.push({
@@ -311,7 +352,14 @@ function placeAll(
   const reported = new Set(
     all.flatMap(s =>
       s.values.map(v =>
-        slot(s.kpi, s.axis, s.member, v.fiscal_year, v.fiscal_quarter ?? null)
+        // A half is keyed by the quarter it closes, as a half-year fact is.
+        slot(
+          s.kpi,
+          s.axis,
+          s.member,
+          v.fiscal_year,
+          v.fiscal_half ? v.fiscal_half * 2 : (v.fiscal_quarter ?? null)
+        )
       )
     )
   );
@@ -357,9 +405,12 @@ function describe(
   kpi: string,
   all: KpiSeries[],
   extras: KpiExtras
-): Pick<KpiGroup, "label" | "category" | "unit" | "aggregation"> {
+): Pick<
+  KpiGroup,
+  "label" | "category" | "group" | "displayOrder" | "unit" | "aggregation"
+> {
   const series = all.find(s => s.kpi === kpi);
-  if (series) return series;
+  if (series) return { ...series, displayOrder: series.display_order };
   const issue = extras.guidance?.find(g => g.kpi === kpi);
   const fact =
     extras.proposals?.find(f => f.kpi === kpi) ??
@@ -369,6 +420,8 @@ function describe(
     category: (issue?.category ??
       fact?.category ??
       "operating") as KpiGroup["category"],
+    group: issue?.group ?? fact?.group ?? "operating",
+    displayOrder: issue?.display_order ?? fact?.display_order ?? null,
     unit: issue?.unit ?? fact?.unit ?? "count",
     aggregation: (issue?.aggregation ??
       fact?.aggregation ??
@@ -404,7 +457,7 @@ export function groupKpis(
     if (!current || p.wins(current)) layers[p.layer].set(order, p.value);
   }
 
-  const halves = byHalves(all);
+  const halves = quarterYearsOf(all);
   const groups: KpiGroup[] = [];
   for (const [kpi, axes] of tree) {
     const info = describe(kpi, all, extras);
@@ -453,11 +506,16 @@ export function groupKpis(
     const results = all.filter(s => s.kpi === kpi);
     groups.push({
       kpi,
-      ...info,
+      label: info.label,
+      category: info.category,
+      group: info.group,
+      displayOrder: info.displayOrder,
+      unit: info.unit,
+      aggregation: info.aggregation,
       halfYearly:
         results.length > 0 &&
         results.every(s => s.values.every(v => !!v.fiscal_half)),
-      byHalves: halves(kpi),
+      quarterYears: halves(kpi),
       views,
     });
   }
@@ -490,17 +548,21 @@ export function periodsOf(
   view: KpiView,
   granularity: Granularity,
   fromFiscalYear: number | null,
-  layers: Layer[] = LAYERS
+  layers: Layer[] = LAYERS,
+  calendar: FiscalCalendar | null = null
 ): Period[] {
   const periods = new Map<number, Period>();
   for (const series of view.series) {
     for (const layer of layers) {
       for (const value of series.layers[layer].values()) {
-        const period = periodOf(value, granularity);
+        const period = periodOf(value, granularity, calendar);
         if (fromFiscalYear !== null && period.fiscalYear < fromFiscalYear) {
           continue;
         }
-        periods.set(period.order, period);
+        // A result's own end date beats one the calendar works out.
+        if (!periods.get(period.order)?.end || value.period_end) {
+          periods.set(period.order, period);
+        }
       }
     }
   }
