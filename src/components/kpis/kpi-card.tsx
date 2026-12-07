@@ -6,8 +6,8 @@ import { ExternalLink, Flag } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { formatChange, formatKpi } from "@/lib/format-kpi";
-import type { Granularity } from "@/lib/services/kpis";
-import { formatPoint, KpiChart, layerColor } from "./kpi-chart";
+import type { Granularity, StockSplit } from "@/lib/services/kpis";
+import { formatPoint, KpiChart, layerColor, type SplitMark } from "./kpi-chart";
 import {
   chartForm,
   halfFits,
@@ -34,6 +34,8 @@ interface KpiCardProps {
   fromFiscalYear: number | null;
   /** The company's fiscal calendar, for the end month of a period no result gives. */
   calendar?: FiscalCalendar | null;
+  /** The company's stock splits, marked on a per-share KPI's chart. */
+  splits?: StockSplit[];
   /** The axis to open on where the KPI is cut by it, as `?cut=` asks. */
   initialCut?: string | null;
   /** Review mode: the KPI's proposals and issues; null when it is off. */
@@ -140,6 +142,7 @@ export function KpiCard({
   granularity,
   fromFiscalYear,
   calendar = null,
+  splits = [],
   initialCut,
   review,
   onGranularityChange,
@@ -185,6 +188,32 @@ export function KpiCard({
     // `layers` is rebuilt every render; its names are what matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [view, granularity, fromFiscalYear, layers.join(), calendar]
+  );
+  // A per-share figure is kept as first printed, so a split shows as a step;
+  // the chart marks where the share count changed.
+  const splitMarks = useMemo<SplitMark[]>(
+    () =>
+      group.unit !== "usd_per_share"
+        ? []
+        : splits.flatMap(split =>
+            split.fiscal_year === null
+              ? []
+              : [
+                  {
+                    order:
+                      granularity === "yearly"
+                        ? split.fiscal_year
+                        : split.fiscal_year * 4 +
+                          (split.fiscal_quarter ?? 4) -
+                          1,
+                    label:
+                      split.new_shares > split.old_shares
+                        ? `${split.new_shares}:${split.old_shares} split`
+                        : `1:${split.old_shares / split.new_shares} reverse split`,
+                  },
+                ]
+          ),
+    [group.unit, splits, granularity]
   );
   // The headline and the default selection are the latest result; guidance
   // runs past it into periods not yet reported.
@@ -548,6 +577,7 @@ export function KpiCard({
             theme={theme}
             selectedOrder={selected.order}
             onSelect={setSelectedOrder}
+            splits={splitMarks}
           />
         )}
 

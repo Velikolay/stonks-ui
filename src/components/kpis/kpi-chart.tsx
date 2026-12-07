@@ -27,6 +27,14 @@ interface KpiChartProps {
   /** The period whose sources are shown under the chart. */
   selectedOrder: number | null;
   onSelect: (order: number) => void;
+  /** Where the share count changed, by period order, on a per-share chart. */
+  splits?: SplitMark[];
+}
+
+/** A stock split drawn at the first period on the new share count. */
+export interface SplitMark {
+  order: number;
+  label: string;
 }
 
 /** Bars never fill their slot; the leftover is air. */
@@ -93,6 +101,7 @@ export function KpiChart({
   theme,
   selectedOrder,
   onSelect,
+  splits = [],
 }: KpiChartProps) {
   // The click handler is attached once; it reads the current periods here.
   const live = useRef({ periods, onSelect });
@@ -103,12 +112,50 @@ export function KpiChart({
     const single = series.length === 1;
     const selectedLabel =
       periods.find(p => p.order === selectedOrder)?.label ?? null;
+    // A split is a dashed line at the first period on the new share count;
+    // the figures either side of it are as first printed.
+    const splitLines = splits.flatMap(split => {
+      const period = periods.find(p => p.order >= split.order);
+      if (!period || period === periods[0]) return [];
+      return [
+        {
+          xAxis: period.label,
+          label: {
+            show: true,
+            formatter: split.label,
+            position: "insideEndTop" as const,
+            color: theme.textSecondary,
+            fontSize: 10,
+          },
+          lineStyle: {
+            color: theme.textSecondary,
+            width: 1,
+            type: "dashed" as const,
+          },
+        },
+      ];
+    });
     // The selected period: a band behind its bar, or a hairline through
     // its point. A line drawn over a bar would split the bar in two.
-    const marker = (index: number) =>
-      index !== 0 || !selectedLabel
-        ? {}
-        : isBars
+    const marker = (index: number) => {
+      if (index !== 0) return {};
+      const selectedLine =
+        selectedLabel && !isBars
+          ? [
+              {
+                xAxis: selectedLabel,
+                label: { show: false },
+                lineStyle: {
+                  color: theme.axis,
+                  width: 1,
+                  type: "solid" as const,
+                },
+              },
+            ]
+          : [];
+      const lines = [...selectedLine, ...splitLines];
+      return {
+        ...(selectedLabel && isBars
           ? {
               markArea: {
                 silent: true,
@@ -117,20 +164,19 @@ export function KpiChart({
                 data: [[{ xAxis: selectedLabel }, { xAxis: selectedLabel }]],
               },
             }
-          : {
+          : {}),
+        ...(lines.length
+          ? {
               markLine: {
                 silent: true,
                 symbol: "none",
                 animation: false,
-                label: { show: false },
-                lineStyle: {
-                  color: theme.axis,
-                  width: 1,
-                  type: "solid" as const,
-                },
-                data: [{ xAxis: selectedLabel }],
+                data: lines,
               },
-            };
+            }
+          : {}),
+      };
+    };
 
     // One chart series per layer and member: a layer's members stack into
     // one column, and the layers stand side by side.
@@ -401,7 +447,7 @@ export function KpiChart({
       series: chartSeries,
       ...(visualMaps.length ? { visualMap: visualMaps } : {}),
     } as EChartsOption;
-  }, [form, periods, series, layers, unit, theme, selectedOrder]);
+  }, [form, periods, series, layers, unit, theme, selectedOrder, splits]);
 
   return (
     <ReactECharts
