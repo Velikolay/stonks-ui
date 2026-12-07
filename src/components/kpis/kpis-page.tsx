@@ -46,23 +46,55 @@ const RANGES: Array<{ label: string; years: number | null }> = [
   { label: "All", years: null },
 ];
 
-/** The anchors the statement pages chart; diluted EPS is not among them. */
-const STATEMENT_CHARTED = new Set([
+/**
+ * The headline GAAP results, in the order an earnings release gives them.
+ * The refresh takes each from the 10-Q or 10-K where one filed it, else from
+ * the release's tables or prose.
+ */
+const GAAP_RESULTS = [
   "revenue",
+  "gross_margin",
   "operating_income",
+  "operating_margin",
   "net_income",
-]);
-
-const SECTIONS: Array<{ category: KpiGroup["category"]; title: string }> = [
-  { category: "operating", title: "Operating KPIs" },
-  { category: "engagement", title: "Engagement" },
-  { category: "retention", title: "Retention and churn" },
-  { category: "non_gaap", title: "Non-GAAP measures" },
-  // Revenue, operating income and net income are drawn on the charts pages;
-  // here their results are drawn beside their guidance, so a reader can see
-  // how reliable it was. Diluted EPS's results are drawn here always.
-  { category: "anchor", title: "Earnings and guidance" },
+  "eps_diluted",
+  "operating_cash_flow",
 ];
+const isGaapResult = (group: KpiGroup) =>
+  GAAP_RESULTS.includes(group.kpi) || group.category === "anchor";
+
+const SECTIONS: Array<{
+  key: string;
+  title: string;
+  holds: (group: KpiGroup) => boolean;
+  /** Fixed card order; otherwise the most recently reported first. */
+  order?: (a: KpiGroup, b: KpiGroup) => number;
+}> = [
+  {
+    key: "gaap",
+    title: "GAAP results",
+    holds: isGaapResult,
+    order: (a, b) => rank(a.kpi) - rank(b.kpi),
+  },
+  ...(
+    [
+      ["operating", "Operating KPIs"],
+      ["engagement", "Engagement"],
+      ["retention", "Retention and churn"],
+      ["non_gaap", "Non-GAAP measures"],
+    ] as const
+  ).map(([category, title]) => ({
+    key: category,
+    title,
+    holds: (group: KpiGroup) =>
+      group.category === category && !isGaapResult(group),
+  })),
+];
+
+function rank(kpi: string): number {
+  const at = GAAP_RESULTS.indexOf(kpi);
+  return at < 0 ? GAAP_RESULTS.length : at;
+}
 
 /**
  * The quarterly view also draws the figures a company publishes twice a year:
@@ -235,16 +267,13 @@ export function KpisPage({ ticker }: KpisPageProps) {
 
   const proposals = review?.proposals;
   const accepted = review?.accepted;
-  const groups = useMemo(() => {
-    if (!series) return [];
-    // The statement pages chart revenue, operating and net income; here their
-    // results are drawn only beside guidance, to show how it compared.
-    const guided = new Set(guidance.map(g => g.kpi));
-    const shown = series.filter(
-      s => !STATEMENT_CHARTED.has(s.kpi) || guided.has(s.kpi)
-    );
-    return groupKpis(shown, granularity, { guidance, proposals, accepted });
-  }, [series, granularity, guidance, proposals, accepted]);
+  const groups = useMemo(
+    () =>
+      series
+        ? groupKpis(series, granularity, { guidance, proposals, accepted })
+        : [],
+    [series, granularity, guidance, proposals, accepted]
+  );
   // Where a period's end month comes from when no result gives it: guidance
   // for a quarter that has not ended yet.
   const calendar = useMemo(
@@ -375,12 +404,15 @@ export function KpisPage({ ticker }: KpisPageProps) {
         <div className={cn("space-y-10", loading && "opacity-60")}>
           {SECTIONS.map(section => {
             const inSection = shown
-              .filter(g => g.category === section.category)
-              .sort((a, b) => byRecency(recencyOfGroup(a), recencyOfGroup(b)));
+              .filter(section.holds)
+              .sort(
+                section.order ??
+                  ((a, b) => byRecency(recencyOfGroup(a), recencyOfGroup(b)))
+              );
             if (!inSection.length) return null;
             const current = inSection.filter(g => !folds(g));
             const older = inSection.filter(folds);
-            const open = opened.has(section.category);
+            const open = opened.has(section.key);
             const grid = (cards: KpiGroup[]) => (
               <div className="grid gap-6 lg:grid-cols-2">
                 {cards.map(group => (
@@ -403,7 +435,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
               </div>
             );
             return (
-              <section key={section.category}>
+              <section key={section.key}>
                 <h2 className="mb-4 text-xl font-semibold text-slate-900 dark:text-slate-100">
                   {section.title}
                 </h2>
@@ -418,7 +450,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
                       open && "mb-4"
                     )}
                     aria-expanded={open}
-                    onClick={() => toggle(section.category)}
+                    onClick={() => toggle(section.key)}
                   >
                     {open ? "Hide" : "Show"}{" "}
                     {older.length === 1 ? "1 KPI" : `${older.length} KPIs`} not
@@ -453,7 +485,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
               charted={
                 new Set(
                   shown
-                    .filter(g => SECTIONS.some(s => s.category === g.category))
+                    .filter(g => SECTIONS.some(s => s.holds(g)))
                     .map(g => g.kpi)
                 )
               }
