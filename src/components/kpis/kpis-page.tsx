@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import {
   Granularity,
   GuidanceIssue,
+  KpiSection,
   KpiSeries,
   KpisService,
   StockSplit,
@@ -46,20 +47,26 @@ const RANGES: Array<{ label: string; years: number | null }> = [
   { label: "All", years: null },
 ];
 
-const SECTIONS: Array<{ category: KpiGroup["category"]; title: string }> = [
-  { category: "operating", title: "Operating KPIs" },
-  { category: "engagement", title: "Engagement" },
-  { category: "retention", title: "Retention and churn" },
-  { category: "non_gaap", title: "Non-GAAP measures" },
-  // Revenue, operating income and net income are drawn on the charts pages;
-  // here they have a card only for their guidance and proposals. Diluted EPS
-  // has no statement line there, so its results are drawn here too.
-  { category: "anchor", title: "Earnings and guidance" },
+/**
+ * The page's sections, in order. The API puts each KPI in one (`group`) and
+ * gives the GAAP results their order (`display_order`); other cards come
+ * most recently reported first.
+ */
+const SECTIONS: Array<{ key: KpiSection; title: string }> = [
+  { key: "gaap_results", title: "GAAP results" },
+  { key: "operating", title: "Operating KPIs" },
+  { key: "engagement", title: "Engagement" },
+  { key: "retention", title: "Retention and churn" },
+  { key: "non_gaap", title: "Non-GAAP measures" },
 ];
 
 /**
  * The quarterly view also draws the figures a company publishes twice a year:
- * they have no quarters, and leaving them out would hide them altogether.
+ * they have no quarters, and leaving them out would hide them altogether. A
+ * series can change cadence (Netflix's hours viewed: quarters in its
+ * 2011-2015 letters, halves from its 2023 engagement report); the API holds
+ * no half beside a quarterly year, so a cut's halves join its quarters as
+ * they are.
  */
 async function loadKpis(
   ticker: string,
@@ -72,21 +79,13 @@ async function loadKpis(
     KpisService.getKpis(ticker, "quarterly"),
     KpisService.getKpis(ticker, "half_yearly").catch(() => []),
   ]);
-  // A series can change cadence (Netflix's hours viewed: quarters in its
-  // 2011-2015 letters, halves from its 2023 engagement report), so a cut's
-  // halves join its quarters, but only in years with no quarter nor one
-  // beside them: a half beside quarters would take its second quarter's slot.
   const key = (s: KpiSeries) => `${s.kpi}|${s.axis}|${s.member}`;
   const halvesOf = new Map(halfYearly.map(s => [key(s), s]));
   const merged = quarterly.map(s => {
     const halves = halvesOf.get(key(s));
     if (!halves) return s;
     halvesOf.delete(key(s));
-    const years = new Set(s.values.map(v => v.fiscal_year));
-    const apart = halves.values.filter(
-      v => ![-1, 0, 1].some(d => years.has(v.fiscal_year + d))
-    );
-    return { ...s, values: [...s.values, ...apart] };
+    return { ...s, values: [...s.values, ...halves.values] };
   });
   return [...merged, ...halvesOf.values()];
 }
@@ -264,6 +263,12 @@ export function KpisPage({ ticker }: KpisPageProps) {
   );
   const recencyOfGroup = (group: KpiGroup) =>
     recency.get(group.kpi) ?? recencyOf(group, granularity);
+  // Cards with a place first, in it; the rest by how recently they report.
+  const byPlace = (a: KpiGroup, b: KpiGroup) =>
+    a.displayOrder !== null || b.displayOrder !== null
+      ? (a.displayOrder ?? Number.MAX_SAFE_INTEGER) -
+        (b.displayOrder ?? Number.MAX_SAFE_INTEGER)
+      : byRecency(recencyOfGroup(a), recencyOfGroup(b));
   const latestOrder = latestReported(recency.values());
   // In review, a card with proposals stays open: folded, they would show
   // nowhere, since the uncharted list skips every KPI that has a card.
@@ -365,12 +370,12 @@ export function KpisPage({ ticker }: KpisPageProps) {
         <div className={cn("space-y-10", loading && "opacity-60")}>
           {SECTIONS.map(section => {
             const inSection = shown
-              .filter(g => g.category === section.category)
-              .sort((a, b) => byRecency(recencyOfGroup(a), recencyOfGroup(b)));
+              .filter(g => g.group === section.key)
+              .sort(byPlace);
             if (!inSection.length) return null;
             const current = inSection.filter(g => !folds(g));
             const older = inSection.filter(folds);
-            const open = opened.has(section.category);
+            const open = opened.has(section.key);
             const grid = (cards: KpiGroup[]) => (
               <div className="grid gap-6 lg:grid-cols-2">
                 {cards.map(group => (
@@ -393,7 +398,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
               </div>
             );
             return (
-              <section key={section.category}>
+              <section key={section.key}>
                 <h2 className="mb-4 text-xl font-semibold text-slate-900 dark:text-slate-100">
                   {section.title}
                 </h2>
@@ -408,7 +413,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
                       open && "mb-4"
                     )}
                     aria-expanded={open}
-                    onClick={() => toggle(section.category)}
+                    onClick={() => toggle(section.key)}
                   >
                     {open ? "Hide" : "Show"}{" "}
                     {older.length === 1 ? "1 KPI" : `${older.length} KPIs`} not
@@ -443,7 +448,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
               charted={
                 new Set(
                   shown
-                    .filter(g => SECTIONS.some(s => s.category === g.category))
+                    .filter(g => SECTIONS.some(s => s.key === g.group))
                     .map(g => g.kpi)
                 )
               }

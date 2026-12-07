@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@/lib/services/api-base";
+import type { KpiSection } from "@/lib/services/kpis";
 
 export type ReviewStatus = "proposed" | "accepted" | "rejected";
 
@@ -14,6 +15,9 @@ export interface ReviewFact {
   unit: string | null;
   category: string | null;
   aggregation: "flow" | "stock" | "rate" | "average" | null;
+  /** The KPI page's section and place in it, as the KPI series give them. */
+  group?: KpiSection | null;
+  display_order?: number | null;
   /** `actual` for a result, `guidance` for a forecast. */
   kind: "actual" | "guidance";
   fiscal_year: number;
