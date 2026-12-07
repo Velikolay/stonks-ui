@@ -52,12 +52,13 @@ const SECTIONS: Array<{ category: KpiGroup["category"]; title: string }> = [
   { category: "retention", title: "Retention and churn" },
   { category: "non_gaap", title: "Non-GAAP measures" },
   // Revenue, operating income and net income are drawn on the charts pages;
-  // here they have a card only for their guidance and proposals.
-  { category: "anchor", title: "Revenue and earnings guidance" },
+  // here they have a card only for their guidance and proposals. Diluted EPS
+  // has no statement line there, so its results are drawn here too.
+  { category: "anchor", title: "Earnings and guidance" },
 ];
 
 /**
- * The quarterly view also draws the KPIs a company publishes twice a year:
+ * The quarterly view also draws the figures a company publishes twice a year:
  * they have no quarters, and leaving them out would hide them altogether.
  */
 async function loadKpis(
@@ -71,8 +72,23 @@ async function loadKpis(
     KpisService.getKpis(ticker, "quarterly"),
     KpisService.getKpis(ticker, "half_yearly").catch(() => []),
   ]);
-  const quarterlyKpis = new Set(quarterly.map(s => s.kpi));
-  return [...quarterly, ...halfYearly.filter(s => !quarterlyKpis.has(s.kpi))];
+  // A series can change cadence (Netflix's hours viewed: quarters in its
+  // 2011-2015 letters, halves from its 2023 engagement report), so a cut's
+  // halves join its quarters, but only in years with no quarter nor one
+  // beside them: a half beside quarters would take its second quarter's slot.
+  const key = (s: KpiSeries) => `${s.kpi}|${s.axis}|${s.member}`;
+  const halvesOf = new Map(halfYearly.map(s => [key(s), s]));
+  const merged = quarterly.map(s => {
+    const halves = halvesOf.get(key(s));
+    if (!halves) return s;
+    halvesOf.delete(key(s));
+    const years = new Set(s.values.map(v => v.fiscal_year));
+    const apart = halves.values.filter(
+      v => ![-1, 0, 1].some(d => years.has(v.fiscal_year + d))
+    );
+    return { ...s, values: [...s.values, ...apart] };
+  });
+  return [...merged, ...halvesOf.values()];
 }
 
 function Segmented<T extends string>({

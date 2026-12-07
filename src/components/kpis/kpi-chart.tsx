@@ -114,7 +114,9 @@ export function KpiChart({
       periods.find(p => p.order === selectedOrder)?.label ?? null;
     // A split is a dashed line at the first period on the new share count;
     // the figures either side of it are as first printed. On bars it runs
-    // in the gap before that bar, since a line through a bar splits it.
+    // in the gap before that bar, since a line through a bar splits it: a
+    // category axis rounds a fractional index, so the gap is a position on
+    // a hidden value axis whose -0.5..n-0.5 matches the bars' slots.
     const splitLines = splits.flatMap(split => {
       const index = periods.findIndex(p => p.order >= split.order);
       if (index <= 0) return [];
@@ -136,6 +138,7 @@ export function KpiChart({
         },
       ];
     });
+    const gapLines = isBars ? splitLines : [];
     // The selected period: a band behind its bar, or a hairline through
     // its point. A line drawn over a bar would split the bar in two.
     const marker = (index: number) => {
@@ -154,7 +157,7 @@ export function KpiChart({
               },
             ]
           : [];
-      const lines = [...selectedLine, ...splitLines];
+      const lines = [...selectedLine, ...(isBars ? [] : splitLines)];
       return {
         ...(selectedLabel && isBars
           ? {
@@ -377,17 +380,29 @@ export function KpiChart({
         bottom: 4,
         containLabel: true,
       },
-      xAxis: {
-        type: "category",
-        data: periods.map(p => p.label),
-        axisTick: { show: false },
-        axisLine: { lineStyle: { color: theme.axis } },
-        axisLabel: {
-          color: theme.textSecondary,
-          fontSize: 11,
-          hideOverlap: true,
+      xAxis: [
+        {
+          type: "category",
+          data: periods.map(p => p.label),
+          axisTick: { show: false },
+          axisLine: { lineStyle: { color: theme.axis } },
+          axisLabel: {
+            color: theme.textSecondary,
+            fontSize: 11,
+            hideOverlap: true,
+          },
         },
-      },
+        ...(gapLines.length
+          ? [
+              {
+                type: "value" as const,
+                show: false,
+                min: -0.5,
+                max: periods.length - 0.5,
+              },
+            ]
+          : []),
+      ],
       yAxis: {
         type: "value",
         // A line may leave zero to show its movement; a bar's length is its
@@ -445,7 +460,24 @@ export function KpiChart({
           return `<div style="color:${theme.textSecondary}">${escapeHtml(periodLabel(period.label, period.end))}</div>${rows}<div style="color:${theme.textSecondary};margin-top:4px;font-size:11px">Click for the source</div>`;
         },
       },
-      series: chartSeries,
+      series: gapLines.length
+        ? [
+            ...chartSeries,
+            // Carries the split lines that sit between bars; it draws no data.
+            {
+              type: "line" as const,
+              xAxisIndex: 1,
+              data: [],
+              silent: true,
+              markLine: {
+                silent: true,
+                symbol: "none",
+                animation: false,
+                data: gapLines,
+              },
+            },
+          ]
+        : chartSeries,
       ...(visualMaps.length ? { visualMap: visualMaps } : {}),
     } as EChartsOption;
   }, [form, periods, series, layers, unit, theme, selectedOrder, splits]);
@@ -464,7 +496,12 @@ export function KpiChart({
           .on("click", (event: { offsetX: number; offsetY: number }) => {
             const point = [event.offsetX, event.offsetY];
             if (!chart.containPixel("grid", point)) return;
-            const [index] = chart.convertFromPixel("grid", point) as number[];
+            // The category axis, not the grid: a bar chart with a split has a
+            // second, hidden x axis for the split lines.
+            const index = chart.convertFromPixel(
+              { xAxisIndex: 0 },
+              event.offsetX
+            ) as number;
             const period = live.current.periods[Math.round(index)];
             if (period) live.current.onSelect(period.order);
           });
