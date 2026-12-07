@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import {
   Granularity,
   GuidanceIssue,
+  KpiSection,
   KpiSeries,
   KpisService,
   StockSplit,
@@ -47,85 +48,44 @@ const RANGES: Array<{ label: string; years: number | null }> = [
 ];
 
 /**
- * The headline GAAP results, in the order an earnings release gives them.
- * The refresh takes each from the 10-Q or 10-K where one filed it, else from
- * the release's tables or prose.
+ * The page's sections, in order. The API puts each KPI in one (`group`) and
+ * gives the GAAP results their order (`display_order`); other cards come
+ * most recently reported first.
  */
-const GAAP_RESULTS = [
-  "revenue",
-  "gross_margin",
-  "operating_income",
-  "operating_margin",
-  "net_income",
-  "eps_diluted",
-  "operating_cash_flow",
+const SECTIONS: Array<{ key: KpiSection; title: string }> = [
+  { key: "gaap_results", title: "GAAP results" },
+  { key: "operating", title: "Operating KPIs" },
+  { key: "engagement", title: "Engagement" },
+  { key: "retention", title: "Retention and churn" },
+  { key: "non_gaap", title: "Non-GAAP measures" },
 ];
-const isGaapResult = (group: KpiGroup) =>
-  GAAP_RESULTS.includes(group.kpi) || group.category === "anchor";
-
-const SECTIONS: Array<{
-  key: string;
-  title: string;
-  holds: (group: KpiGroup) => boolean;
-  /** Fixed card order; otherwise the most recently reported first. */
-  order?: (a: KpiGroup, b: KpiGroup) => number;
-}> = [
-  {
-    key: "gaap",
-    title: "GAAP results",
-    holds: isGaapResult,
-    order: (a, b) => rank(a.kpi) - rank(b.kpi),
-  },
-  ...(
-    [
-      ["operating", "Operating KPIs"],
-      ["engagement", "Engagement"],
-      ["retention", "Retention and churn"],
-      ["non_gaap", "Non-GAAP measures"],
-    ] as const
-  ).map(([category, title]) => ({
-    key: category,
-    title,
-    holds: (group: KpiGroup) =>
-      group.category === category && !isGaapResult(group),
-  })),
-];
-
-function rank(kpi: string): number {
-  const at = GAAP_RESULTS.indexOf(kpi);
-  return at < 0 ? GAAP_RESULTS.length : at;
-}
 
 /**
  * The quarterly view also draws the figures a company publishes twice a year:
- * they have no quarters, and leaving them out would hide them altogether.
+ * they have no quarters, and leaving them out would hide them altogether. A
+ * series can change cadence (Netflix's hours viewed: quarters in its
+ * 2011-2015 letters, halves from its 2023 engagement report); the API holds
+ * no half beside a quarterly year, so a cut's halves join its quarters as
+ * they are.
  */
 async function loadKpis(
   ticker: string,
   granularity: Granularity
 ): Promise<KpiSeries[]> {
   if (granularity !== "quarterly") {
-    return KpisService.getKpis(ticker, granularity, true);
+    return KpisService.getKpis(ticker, granularity);
   }
   const [quarterly, halfYearly] = await Promise.all([
-    KpisService.getKpis(ticker, "quarterly", true),
-    KpisService.getKpis(ticker, "half_yearly", true).catch(() => []),
+    KpisService.getKpis(ticker, "quarterly"),
+    KpisService.getKpis(ticker, "half_yearly").catch(() => []),
   ]);
-  // A series can change cadence (Netflix's hours viewed: quarters in its
-  // 2011-2015 letters, halves from its 2023 engagement report), so a cut's
-  // halves join its quarters, but only in years with no quarter nor one
-  // beside them: a half beside quarters would take its second quarter's slot.
   const key = (s: KpiSeries) => `${s.kpi}|${s.axis}|${s.member}`;
   const halvesOf = new Map(halfYearly.map(s => [key(s), s]));
   const merged = quarterly.map(s => {
     const halves = halvesOf.get(key(s));
     if (!halves) return s;
     halvesOf.delete(key(s));
-    const years = new Set(s.values.map(v => v.fiscal_year));
-    const apart = halves.values.filter(
-      v => ![-1, 0, 1].some(d => years.has(v.fiscal_year + d))
-    );
-    return { ...s, values: [...s.values, ...apart] };
+    return { ...s, values: [...s.values, ...halves.values] };
   });
   return [...merged, ...halvesOf.values()];
 }
@@ -303,6 +263,12 @@ export function KpisPage({ ticker }: KpisPageProps) {
   );
   const recencyOfGroup = (group: KpiGroup) =>
     recency.get(group.kpi) ?? recencyOf(group, granularity);
+  // Cards with a place first, in it; the rest by how recently they report.
+  const byPlace = (a: KpiGroup, b: KpiGroup) =>
+    a.displayOrder !== null || b.displayOrder !== null
+      ? (a.displayOrder ?? Number.MAX_SAFE_INTEGER) -
+        (b.displayOrder ?? Number.MAX_SAFE_INTEGER)
+      : byRecency(recencyOfGroup(a), recencyOfGroup(b));
   const latestOrder = latestReported(recency.values());
   // In review, a card with proposals stays open: folded, they would show
   // nowhere, since the uncharted list skips every KPI that has a card.
@@ -404,11 +370,8 @@ export function KpisPage({ ticker }: KpisPageProps) {
         <div className={cn("space-y-10", loading && "opacity-60")}>
           {SECTIONS.map(section => {
             const inSection = shown
-              .filter(section.holds)
-              .sort(
-                section.order ??
-                  ((a, b) => byRecency(recencyOfGroup(a), recencyOfGroup(b)))
-              );
+              .filter(g => g.group === section.key)
+              .sort(byPlace);
             if (!inSection.length) return null;
             const current = inSection.filter(g => !folds(g));
             const older = inSection.filter(folds);
@@ -485,7 +448,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
               charted={
                 new Set(
                   shown
-                    .filter(g => SECTIONS.some(s => s.holds(g)))
+                    .filter(g => SECTIONS.some(s => s.key === g.group))
                     .map(g => g.kpi)
                 )
               }

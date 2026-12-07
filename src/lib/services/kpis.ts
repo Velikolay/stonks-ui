@@ -18,10 +18,17 @@ export interface KpiValue {
   fiscal_quarter: number | null;
   /** 1 or 2 on a half-yearly value: the first or second half of the year. */
   fiscal_half?: number | null;
-  /** `reported` as printed, or `calculated` from other printed values. */
+  /**
+   * Where it was read: `statement` (the 10-Q or 10-K's statement tables),
+   * `company_facts` (a fact a filing tagged), `table` (a document's table)
+   * or `extracted` (prose). A calculated value's is that of the figure it
+   * starts from.
+   */
+  source: "statement" | "company_facts" | "table" | "extracted";
+  /** `reported` as printed, or `calculated` from other figures. */
   source_type: string;
-  /** Where it was read: `xbrl`, `table`, `prose` or `calculated`. */
-  source_kind?: "xbrl" | "table" | "prose" | "calculated";
+  /** The layer a data issue names: `xbrl`, `table`, `prose` or `calculated`. */
+  source_kind: "xbrl" | "table" | "prose" | "calculated";
   source_url: string;
   /** The text that prints the value, or the arithmetic for a calculated one. */
   source_quote: string;
@@ -29,12 +36,23 @@ export interface KpiValue {
   source_link: string;
 }
 
+/** The page section a KPI is in: the GAAP results, else its category. */
+export type KpiSection =
+  | "gaap_results"
+  | "operating"
+  | "engagement"
+  | "retention"
+  | "non_gaap";
+
 export interface KpiSeries {
   kpi: string;
   label: string;
   category: "operating" | "engagement" | "retention" | "non_gaap" | "anchor";
   unit: string;
   aggregation: Aggregation | null;
+  group: KpiSection;
+  /** Its place in its section; null orders by recency. */
+  display_order: number | null;
   axis: string;
   member: string;
   values: KpiValue[];
@@ -62,6 +80,8 @@ export interface GuidanceIssue {
   source_link: string;
   category?: KpiSeries["category"] | null;
   aggregation?: Aggregation | null;
+  group?: KpiSection | null;
+  display_order?: number | null;
 }
 
 /** A stock split: per-share figures before it stay as first printed. */
@@ -87,20 +107,14 @@ async function getJson<T>(url: URL, what: string): Promise<T> {
 }
 
 export class KpisService {
-  /**
-   * Every KPI series of a company: one per KPI and cut. The anchors the
-   * statements chart (revenue, operating and net income) come only with
-   * `includeAnchors`.
-   */
+  /** Every KPI series of a company: one per KPI and cut. */
   static async getKpis(
     ticker: string,
-    granularity: ApiGranularity,
-    includeAnchors = false
+    granularity: ApiGranularity
   ): Promise<KpiSeries[]> {
     const url = new URL(`${API_BASE_URL}/kpis/`);
     url.searchParams.set("ticker", ticker);
     url.searchParams.set("granularity", granularity);
-    if (includeAnchors) url.searchParams.set("include_anchors", "true");
     return getJson<KpiSeries[]>(url, "KPIs");
   }
 

@@ -9,6 +9,7 @@ import type {
   Aggregation,
   Granularity,
   GuidanceIssue,
+  KpiSection,
   KpiSeries,
   KpiValue,
 } from "@/lib/services/kpis";
@@ -45,6 +46,9 @@ export interface KpiGroup {
   kpi: string;
   label: string;
   category: KpiSeries["category"];
+  /** The page section it is in, and its place there (null: by recency). */
+  group: KpiSection;
+  displayOrder: number | null;
   unit: string;
   aggregation: Aggregation | null;
   /** True when the company publishes it twice a year, not every quarter. */
@@ -200,6 +204,7 @@ function guidancePoint(issue: GuidanceIssue): PointValue | null {
     period_end: null,
     fiscal_year: issue.fiscal_year,
     fiscal_quarter: issue.fiscal_quarter,
+    source: issue.source === "table" ? "table" : "extracted",
     source_type: "guidance",
     source_kind: issue.source === "table" ? "table" : "prose",
     source_url: issue.source_url,
@@ -228,6 +233,7 @@ function proposalPoint(
     fiscal_year: fact.fiscal_year,
     fiscal_quarter: half ? null : fact.fiscal_quarter,
     fiscal_half: half ? (fact.fiscal_quarter as number) / 2 : null,
+    source: "extracted",
     source_type: sourceType,
     source_kind: "prose",
     source_url: fact.source_url,
@@ -343,7 +349,6 @@ function placeAll(
         `${slot(g.kpi, g.axis, g.member, g.fiscal_year, g.fiscal_quarter)}|${g.source_url}`
     )
   );
-  const loaded = new Set(all.map(s => s.kpi));
   const reported = new Set(
     all.flatMap(s =>
       s.values.map(v =>
@@ -369,11 +374,7 @@ function placeAll(
     if (
       fact.kind === "guidance"
         ? issued.has(`${where}|${fact.source_url}`)
-        : reported.has(where) ||
-          // The page loads no results of the anchors the statements chart
-          // (revenue, operating and net income): their accepted figures are
-          // applied, only not shown here. Diluted EPS's results are loaded.
-          (fact.category === "anchor" && !loaded.has(fact.kpi))
+        : reported.has(where)
     ) {
       continue;
     }
@@ -404,9 +405,12 @@ function describe(
   kpi: string,
   all: KpiSeries[],
   extras: KpiExtras
-): Pick<KpiGroup, "label" | "category" | "unit" | "aggregation"> {
+): Pick<
+  KpiGroup,
+  "label" | "category" | "group" | "displayOrder" | "unit" | "aggregation"
+> {
   const series = all.find(s => s.kpi === kpi);
-  if (series) return series;
+  if (series) return { ...series, displayOrder: series.display_order };
   const issue = extras.guidance?.find(g => g.kpi === kpi);
   const fact =
     extras.proposals?.find(f => f.kpi === kpi) ??
@@ -416,6 +420,8 @@ function describe(
     category: (issue?.category ??
       fact?.category ??
       "operating") as KpiGroup["category"],
+    group: issue?.group ?? fact?.group ?? "operating",
+    displayOrder: issue?.display_order ?? fact?.display_order ?? null,
     unit: issue?.unit ?? fact?.unit ?? "count",
     aggregation: (issue?.aggregation ??
       fact?.aggregation ??
@@ -500,7 +506,12 @@ export function groupKpis(
     const results = all.filter(s => s.kpi === kpi);
     groups.push({
       kpi,
-      ...info,
+      label: info.label,
+      category: info.category,
+      group: info.group,
+      displayOrder: info.displayOrder,
+      unit: info.unit,
+      aggregation: info.aggregation,
       halfYearly:
         results.length > 0 &&
         results.every(s => s.values.every(v => !!v.fiscal_half)),
