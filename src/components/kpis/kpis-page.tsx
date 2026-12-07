@@ -46,14 +46,21 @@ const RANGES: Array<{ label: string; years: number | null }> = [
   { label: "All", years: null },
 ];
 
+/** The anchors the statement pages chart; diluted EPS is not among them. */
+const STATEMENT_CHARTED = new Set([
+  "revenue",
+  "operating_income",
+  "net_income",
+]);
+
 const SECTIONS: Array<{ category: KpiGroup["category"]; title: string }> = [
   { category: "operating", title: "Operating KPIs" },
   { category: "engagement", title: "Engagement" },
   { category: "retention", title: "Retention and churn" },
   { category: "non_gaap", title: "Non-GAAP measures" },
   // Revenue, operating income and net income are drawn on the charts pages;
-  // here they have a card only for their guidance and proposals. Diluted EPS
-  // has no statement line there, so its results are drawn here too.
+  // here their results are drawn beside their guidance, so a reader can see
+  // how reliable it was. Diluted EPS's results are drawn here always.
   { category: "anchor", title: "Earnings and guidance" },
 ];
 
@@ -66,11 +73,11 @@ async function loadKpis(
   granularity: Granularity
 ): Promise<KpiSeries[]> {
   if (granularity !== "quarterly") {
-    return KpisService.getKpis(ticker, granularity);
+    return KpisService.getKpis(ticker, granularity, true);
   }
   const [quarterly, halfYearly] = await Promise.all([
-    KpisService.getKpis(ticker, "quarterly"),
-    KpisService.getKpis(ticker, "half_yearly").catch(() => []),
+    KpisService.getKpis(ticker, "quarterly", true),
+    KpisService.getKpis(ticker, "half_yearly", true).catch(() => []),
   ]);
   // A series can change cadence (Netflix's hours viewed: quarters in its
   // 2011-2015 letters, halves from its 2023 engagement report), so a cut's
@@ -228,13 +235,16 @@ export function KpisPage({ ticker }: KpisPageProps) {
 
   const proposals = review?.proposals;
   const accepted = review?.accepted;
-  const groups = useMemo(
-    () =>
-      series
-        ? groupKpis(series, granularity, { guidance, proposals, accepted })
-        : [],
-    [series, granularity, guidance, proposals, accepted]
-  );
+  const groups = useMemo(() => {
+    if (!series) return [];
+    // The statement pages chart revenue, operating and net income; here their
+    // results are drawn only beside guidance, to show how it compared.
+    const guided = new Set(guidance.map(g => g.kpi));
+    const shown = series.filter(
+      s => !STATEMENT_CHARTED.has(s.kpi) || guided.has(s.kpi)
+    );
+    return groupKpis(shown, granularity, { guidance, proposals, accepted });
+  }, [series, granularity, guidance, proposals, accepted]);
   // Where a period's end month comes from when no result gives it: guidance
   // for a quarter that has not ended yet.
   const calendar = useMemo(

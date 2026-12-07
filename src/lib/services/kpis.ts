@@ -87,14 +87,20 @@ async function getJson<T>(url: URL, what: string): Promise<T> {
 }
 
 export class KpisService {
-  /** Every KPI series of a company: one per KPI and cut. */
+  /**
+   * Every KPI series of a company: one per KPI and cut. The anchors the
+   * statements chart (revenue, operating and net income) come only with
+   * `includeAnchors`.
+   */
   static async getKpis(
     ticker: string,
-    granularity: ApiGranularity
+    granularity: ApiGranularity,
+    includeAnchors = false
   ): Promise<KpiSeries[]> {
     const url = new URL(`${API_BASE_URL}/kpis/`);
     url.searchParams.set("ticker", ticker);
     url.searchParams.set("granularity", granularity);
+    if (includeAnchors) url.searchParams.set("include_anchors", "true");
     return getJson<KpiSeries[]>(url, "KPIs");
   }
 
