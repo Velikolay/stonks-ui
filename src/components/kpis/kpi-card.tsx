@@ -206,10 +206,11 @@ export function KpiCard({
                         : split.fiscal_year * 4 +
                           (split.fiscal_quarter ?? 4) -
                           1,
-                    label:
+                    label: `${split.new_shares}:${split.old_shares} ${
                       split.new_shares > split.old_shares
-                        ? `${split.new_shares}:${split.old_shares} split`
-                        : `1:${split.old_shares / split.new_shares} reverse split`,
+                        ? "split"
+                        : "reverse split"
+                    }`,
                   },
                 ]
           ),

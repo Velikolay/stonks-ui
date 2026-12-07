@@ -182,6 +182,8 @@ export function KpisPage({ ticker }: KpisPageProps) {
   const [splits, setSplits] = useState<StockSplit[]>([]);
   useEffect(() => {
     let cancelled = false;
+    // Another company's splits are never drawn while this one's load.
+    setSplits([]);
     KpisService.getSplits(ticker)
       .then(data => {
         if (!cancelled) setSplits(data);

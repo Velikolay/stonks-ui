@@ -113,13 +113,14 @@ export function KpiChart({
     const selectedLabel =
       periods.find(p => p.order === selectedOrder)?.label ?? null;
     // A split is a dashed line at the first period on the new share count;
-    // the figures either side of it are as first printed.
+    // the figures either side of it are as first printed. On bars it runs
+    // in the gap before that bar, since a line through a bar splits it.
     const splitLines = splits.flatMap(split => {
-      const period = periods.find(p => p.order >= split.order);
-      if (!period || period === periods[0]) return [];
+      const index = periods.findIndex(p => p.order >= split.order);
+      if (index <= 0) return [];
       return [
         {
-          xAxis: period.label,
+          xAxis: isBars ? index - 0.5 : periods[index].label,
           label: {
             show: true,
             formatter: split.label,
