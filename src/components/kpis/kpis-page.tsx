@@ -17,6 +17,7 @@ import {
   GuidanceIssue,
   KpiSeries,
   KpisService,
+  StockSplit,
 } from "@/lib/services/kpis";
 import { GuidanceTable } from "./guidance-table";
 import { KpiCard } from "./kpi-card";
@@ -177,6 +178,23 @@ export function KpisPage({ ticker }: KpisPageProps) {
       cancelled = true;
     };
   }, [ticker, granularity, version]);
+
+  const [splits, setSplits] = useState<StockSplit[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    // Another company's splits are never drawn while this one's load.
+    setSplits([]);
+    KpisService.getSplits(ticker)
+      .then(data => {
+        if (!cancelled) setSplits(data);
+      })
+      .catch(() => {
+        if (!cancelled) setSplits([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ticker]);
 
   useEffect(() => {
     let cancelled = false;
@@ -346,6 +364,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
                     granularity={granularity}
                     fromFiscalYear={fromFiscalYear}
                     calendar={calendar}
+                    splits={splits}
                     initialCut={initialCut}
                     review={review}
                     onGranularityChange={value => {

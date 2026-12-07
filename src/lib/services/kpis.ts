@@ -64,6 +64,20 @@ export interface GuidanceIssue {
   aggregation?: Aggregation | null;
 }
 
+/** A stock split: per-share figures before it stay as first printed. */
+export interface StockSplit {
+  effective_date: string;
+  /** `new_shares` for `old_shares`: 7 for 1, or 1 for 10 in a reverse split. */
+  new_shares: number;
+  old_shares: number;
+  /** The fiscal period it falls in, from the company's own filings. */
+  fiscal_year: number | null;
+  fiscal_quarter: number | null;
+  source_url: string;
+  source_quote: string;
+  source_link: string;
+}
+
 async function getJson<T>(url: URL, what: string): Promise<T> {
   const response = await fetch(url.toString());
   if (!response.ok) {
@@ -82,6 +96,13 @@ export class KpisService {
     url.searchParams.set("ticker", ticker);
     url.searchParams.set("granularity", granularity);
     return getJson<KpiSeries[]>(url, "KPIs");
+  }
+
+  /** The company's stock splits, to mark on per-share charts. */
+  static async getSplits(ticker: string): Promise<StockSplit[]> {
+    const url = new URL(`${API_BASE_URL}/kpis/splits`);
+    url.searchParams.set("ticker", ticker);
+    return getJson<StockSplit[]>(url, "stock splits");
   }
 
   /** Every guidance issue of a company, with the result it guided. */
