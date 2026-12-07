@@ -57,7 +57,7 @@ const SECTIONS: Array<{ category: KpiGroup["category"]; title: string }> = [
 ];
 
 /**
- * The quarterly view also draws the KPIs a company publishes twice a year:
+ * The quarterly view also draws the figures a company publishes twice a year:
  * they have no quarters, and leaving them out would hide them altogether.
  */
 async function loadKpis(
@@ -71,8 +71,18 @@ async function loadKpis(
     KpisService.getKpis(ticker, "quarterly"),
     KpisService.getKpis(ticker, "half_yearly").catch(() => []),
   ]);
-  const quarterlyKpis = new Set(quarterly.map(s => s.kpi));
-  return [...quarterly, ...halfYearly.filter(s => !quarterlyKpis.has(s.kpi))];
+  // A series can change cadence (Netflix's hours viewed: quarters in its
+  // 2011-2015 letters, halves from its 2023 engagement report), so a cut's
+  // halves join its quarters rather than being dropped beside them.
+  const key = (s: KpiSeries) => `${s.kpi}|${s.axis}|${s.member}`;
+  const halvesOf = new Map(halfYearly.map(s => [key(s), s]));
+  const merged = quarterly.map(s => {
+    const halves = halvesOf.get(key(s));
+    if (!halves) return s;
+    halvesOf.delete(key(s));
+    return { ...s, values: [...s.values, ...halves.values] };
+  });
+  return [...merged, ...halvesOf.values()];
 }
 
 function Segmented<T extends string>({
