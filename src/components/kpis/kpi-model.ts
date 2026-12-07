@@ -343,6 +343,7 @@ function placeAll(
         `${slot(g.kpi, g.axis, g.member, g.fiscal_year, g.fiscal_quarter)}|${g.source_url}`
     )
   );
+  const loaded = new Set(all.map(s => s.kpi));
   const reported = new Set(
     all.flatMap(s =>
       s.values.map(v =>
@@ -369,9 +370,10 @@ function placeAll(
       fact.kind === "guidance"
         ? issued.has(`${where}|${fact.source_url}`)
         : reported.has(where) ||
-          // The page loads no anchor results (revenue, net income, EPS):
-          // their accepted figures are applied, only not shown here.
-          fact.category === "anchor"
+          // The page loads no results of the anchors the statements chart
+          // (revenue, operating and net income): their accepted figures are
+          // applied, only not shown here. Diluted EPS's results are loaded.
+          (fact.category === "anchor" && !loaded.has(fact.kpi))
     ) {
       continue;
     }

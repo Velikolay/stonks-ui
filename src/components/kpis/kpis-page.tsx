@@ -52,8 +52,9 @@ const SECTIONS: Array<{ category: KpiGroup["category"]; title: string }> = [
   { category: "retention", title: "Retention and churn" },
   { category: "non_gaap", title: "Non-GAAP measures" },
   // Revenue, operating income and net income are drawn on the charts pages;
-  // here they have a card only for their guidance and proposals.
-  { category: "anchor", title: "Revenue and earnings guidance" },
+  // here they have a card only for their guidance and proposals. Diluted EPS
+  // has no statement line there, so its results are drawn here too.
+  { category: "anchor", title: "Earnings and guidance" },
 ];
 
 /**
