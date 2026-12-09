@@ -64,6 +64,8 @@ const RESTATED_DECAL = {
   rotation: -Math.PI / 4,
   color: "rgba(255, 255, 255, 0.55)",
 };
+/** Members rounded coarser than their line may miss it by this share. */
+const ROUNDING_ALLOWANCE = 1e-3;
 const FRAME_SERIES = "Segment groups";
 
 interface DisplaySeries extends StackSegment {
@@ -263,7 +265,7 @@ export function FinancialChart({
         const total = leaves.reduce((sum, leaf) => sum + leaf.value, 0);
         return renderTooltip({
           label: tooltipDate(date),
-          leaves: stack.periods[date] ?? [],
+          leaves,
           groups: legendGroups,
           conceptNames,
           dimension: selectedDimension,
@@ -272,8 +274,13 @@ export function FinancialChart({
           activeSelection,
           noteFor: (name, value) =>
             basisNote(shownPoint(name, date, value), formatValue),
+          // The tooltip's total is the bars' sum, which members rounded
+          // coarser than the line can miss by a rounding unit.
           totalNote: data.total
-            ? basisNote(shownPoint(data.total.name, date, total), formatValue)
+            ? basisNote(
+                shownPoint(data.total.name, date, total, ROUNDING_ALLOWANCE),
+                formatValue
+              )
             : null,
         });
       },
@@ -544,7 +551,7 @@ export function FinancialChart({
       <p className="mt-3 text-xs text-muted-foreground">
         {basisLine(
           lineSeries.flatMap(series => series.data),
-          "hatched bars"
+          { restated: "hatched bars" }
         )}
       </p>
     </div>
@@ -561,7 +568,8 @@ function pointLookup(
 ): (
   name: string,
   date: string,
-  value: number
+  value: number,
+  tolerance?: number
 ) => FinancialDataPoint | undefined {
   const byName = new Map<string, Map<string, FinancialDataPoint>>();
   const add = (series: FinancialDataSeries) => {
@@ -573,11 +581,13 @@ function pointLookup(
   };
   data.series.forEach(add);
   if (data.total) add(data.total);
-  return (name, date, value) => {
+  return (name, date, value, tolerance = 1e-9) => {
     const point = byName.get(name)?.get(date);
     if (!point) return undefined;
     const scale = Math.max(Math.abs(point.value), 1);
-    return Math.abs(point.value - value) <= scale * 1e-9 ? point : undefined;
+    return Math.abs(point.value - value) <= scale * tolerance
+      ? point
+      : undefined;
   };
 }
 

@@ -1,8 +1,10 @@
 /**
  * Which basis a figure is shown on. The statement tables show each period as
- * its own filings gave it, except a year that moved onto the next year's
- * filings: its quarters are shown as restated, so the year stands on one
- * basis. Every figure keeps the other basis beside it.
+ * its own filings gave it, with two exceptions on a later filing's basis: a
+ * year that moved onto the next year's filings, whose quarters are shown
+ * restated so the year stands on one basis, and a period before the
+ * company's first report, known only from a later filing's comparatives.
+ * Every figure keeps the other basis beside it.
  */
 
 export type Basis = "original" | "restated";
@@ -28,22 +30,38 @@ export function hasLaterPrint(point: BasisFields | undefined): boolean {
 
 /**
  * The other basis of a figure, in words: what a reader sees on hover. Null
- * where the figure has one basis only.
+ * where the figure has one basis only. `formats` go from the display's own
+ * to finer ones: the first that tells the two figures apart is used, since a
+ * later print can differ by less than the display rounds away.
  */
 export function basisNote(
-  point: BasisFields | undefined,
-  format: (value: number) => string
+  point: (BasisFields & { value: number }) | undefined,
+  ...formats: Array<(value: number) => string>
 ): string | null {
   if (!point) return null;
   if (isRestated(point)) {
-    return point.original_value != null
-      ? `Restated · as filed ${format(point.original_value)}`
-      : "From a later filing's comparatives · no figure of its own";
+    if (point.original_value == null) {
+      return "From a later filing's comparatives · no report of its own";
+    }
+    const format = apart(point.value, point.original_value, formats);
+    return `Restated · as filed ${format(point.original_value)}`;
   }
   if (hasLaterPrint(point)) {
+    const format = apart(point.value, point.restated_value!, formats);
     return `As filed · a later filing printed ${format(point.restated_value!)}`;
   }
   return null;
+}
+
+function apart(
+  shown: number,
+  other: number,
+  formats: Array<(value: number) => string>
+): (value: number) => string {
+  for (const format of formats) {
+    if (format(shown) !== format(other)) return format;
+  }
+  return value => value.toLocaleString("en-US", { maximumFractionDigits: 4 });
 }
 
 /** Reads `basis`, `original_value` and `restated_value` off an API value. */
@@ -68,24 +86,46 @@ export function parseBasis(raw: {
   };
 }
 
+/** How a view marks each kind of figure. */
+export interface BasisMarkers {
+  /** Figures shown on a later filing's basis ("hatched bars"). */
+  restated: string;
+  /** Figures shown as filed that a later filing printed otherwise. */
+  laterPrint?: string;
+}
+
 /** What a chart or table under it shows, in one line. */
 export function basisLine(
   points: Iterable<BasisFields>,
-  marker: "hatched bars" | "cells marked with a dot"
+  markers: BasisMarkers
 ): string {
-  let restated = false;
+  let moved = false;
+  let early = false;
   let later = false;
   for (const point of points) {
-    restated ||= isRestated(point);
+    if (isRestated(point)) {
+      if (point.original_value != null) moved = true;
+      else early = true;
+    }
     later ||= hasLaterPrint(point);
-    if (restated && later) break;
   }
   const filed = "As filed in each period's own reports";
-  if (restated) {
-    return `${filed}, except ${marker}, which come from a later filing: a year restated by the next year's filings, or a period before the company's first report. Hover for the figure as filed.`;
+  let line = `${filed}.`;
+  if (moved && early) {
+    line = `${filed}, except ${markers.restated}, which come from a later filing: a year the next year's filings restated, or a period before the company's first report. Hover for the figure as filed.`;
+  } else if (moved) {
+    line = `${filed}, except ${markers.restated}: restated with the next year's filings, so the year adds up on one basis. Hover for the figure as filed.`;
+  } else if (early) {
+    line = `${filed}, except ${markers.restated}: periods before the company's first report, from a later filing's comparatives.`;
   }
   if (later) {
-    return `${filed}. Hover shows where a later filing printed a period otherwise.`;
+    line += markers.laterPrint
+      ? ` ${capitalized(markers.laterPrint)} were printed otherwise by a later filing; hover for that figure.`
+      : " Hover shows where a later filing printed a period otherwise.";
   }
-  return `${filed}.`;
+  return line;
+}
+
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
