@@ -4,16 +4,21 @@ import { endLabel, labelDates, periodLabel } from "@/lib/fiscal-period";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   FinancialData,
+  FinancialDataPoint,
   StatementData,
   FinancialDataService,
   FinancialFiling,
 } from "@/lib/services/financial-data";
+import { basisLine, basisNote, hasLaterPrint, isRestated } from "@/lib/basis";
 import {
   AdminService,
   ConceptNormalizationOverride,
 } from "@/lib/services/admin";
 import { StatementType } from "@/lib/services/protocol";
-import { formatStatementAmount } from "@/lib/format-financial-amount";
+import {
+  formatChartAmount,
+  formatStatementAmount,
+} from "@/lib/format-financial-amount";
 import {
   Table,
   TableBody,
@@ -23,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { MiniTrendChart } from "./mini-trend-chart";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -238,10 +244,7 @@ interface MetricRowProps {
     concept?: string;
     metric?: {
       normalized_label: string;
-      data: Array<{
-        date: string;
-        value: number;
-      }>;
+      data: FinancialDataPoint[];
     };
   };
   sortedDates: string[];
@@ -250,6 +253,8 @@ interface MetricRowProps {
   companyOverride: ConceptNormalizationOverride | null;
   companyId: number;
   formatValue: (value: number) => string;
+  /** Two decimals, for a hover whose two figures the cell rounds alike. */
+  preciseValue: (value: number) => string;
   onEditClick: (override: ConceptNormalizationOverride) => void;
   onCreateClick: (
     companyId: number,
@@ -274,6 +279,7 @@ const MetricRow = React.memo(function MetricRow({
   companyOverride,
   companyId,
   formatValue,
+  preciseValue,
   onEditClick,
   onCreateClick,
   onChartClick,
@@ -371,9 +377,29 @@ const MetricRow = React.memo(function MetricRow({
       {sortedDates.map(date => {
         const dataPoint = item.metric?.data.find(d => d.date === date);
         const value = dataPoint ? dataPoint.value : 0;
+        const note = basisNote(dataPoint, formatValue, preciseValue);
         return (
-          <TableCell key={date} className="text-right">
-            {formatValue(value)}
+          <TableCell
+            key={date}
+            className="text-right"
+            title={note ?? undefined}
+          >
+            {isRestated(dataPoint) && (
+              <span
+                aria-hidden
+                data-basis="restated"
+                className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle"
+              />
+            )}
+            <span
+              className={cn(
+                hasLaterPrint(dataPoint) &&
+                  "underline decoration-dotted decoration-muted-foreground/50 underline-offset-4"
+              )}
+            >
+              {formatValue(value)}
+            </span>
+            {note && <span className="sr-only">{` (${note})`}</span>}
           </TableCell>
         );
       })}
@@ -1023,6 +1049,9 @@ export function FinancialTable({
                   formatValue={value =>
                     formatStatementAmount(value, item.metric?.unit)
                   }
+                  preciseValue={value =>
+                    formatChartAmount(value, item.metric?.unit)
+                  }
                   onEditClick={handleEditClick}
                   onCreateClick={handleCreateClick}
                   onChartClick={handleChartClick}
@@ -1032,6 +1061,15 @@ export function FinancialTable({
           })}
         </TableBody>
       </Table>
+      <p className="mt-3 px-2 text-xs text-muted-foreground">
+        {basisLine(
+          filteredMetrics.flatMap(metric => metric.data),
+          {
+            restated: "cells marked with a dot",
+            laterPrint: "underlined figures",
+          }
+        )}
+      </p>
 
       <Dialog open={!!selectedMetric} onOpenChange={handleCloseDialog}>
         <DialogContent className="!max-w-[95vw] w-full">
