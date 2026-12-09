@@ -3,7 +3,12 @@
 import { endLabel, labelDates, periodLabel } from "@/lib/fiscal-period";
 import { useState } from "react";
 import ReactECharts from "echarts-for-react";
-import { FinancialData } from "@/lib/services/financial-data";
+import {
+  FinancialData,
+  FinancialDataPoint,
+  FinancialDataSeries,
+} from "@/lib/services/financial-data";
+import { basisLine, basisNote, isRestated } from "@/lib/basis";
 import { formatChartAmount } from "@/lib/format-financial-amount";
 import {
   Select,
@@ -49,6 +54,16 @@ const GROUP_PALETTE = [
 ];
 
 const CONCEPT_COLOR = "#94a3b8";
+
+/** Diagonal stripes over a bar shown on a later filing's basis. */
+const RESTATED_DECAL = {
+  symbol: "rect",
+  symbolSize: 1,
+  dashArrayX: [1, 0],
+  dashArrayY: [2, 4],
+  rotation: -Math.PI / 4,
+  color: "rgba(255, 255, 255, 0.55)",
+};
 const FRAME_SERIES = "Segment groups";
 
 interface DisplaySeries extends StackSegment {
@@ -102,6 +117,9 @@ export function FinancialChart({
     const end = endLabel(date) ?? date;
     return fiscal && fiscal !== end ? periodLabel(fiscal, end) : end;
   };
+
+  const shownPoint = pointLookup(data);
+  const lineSeries = [...data.series, ...(data.total ? [data.total] : [])];
 
   const fullStack = resolveDimensionStack(data, selectedDimension);
   const cutKey = fullStack.cuts.map(cut => cut.id).join("\n");
@@ -241,6 +259,8 @@ export function FinancialChart({
         if (!label) return "";
         const date = labelToDate.get(label);
         if (!date) return "";
+        const leaves = stack.periods[date] ?? [];
+        const total = leaves.reduce((sum, leaf) => sum + leaf.value, 0);
         return renderTooltip({
           label: tooltipDate(date),
           leaves: stack.periods[date] ?? [],
@@ -250,6 +270,11 @@ export function FinancialChart({
           formatValue,
           growth: growthForLabel(growthData, label, formatAxisDate),
           activeSelection,
+          noteFor: (name, value) =>
+            basisNote(shownPoint(name, date, value), formatValue),
+          totalNote: data.total
+            ? basisNote(shownPoint(data.total.name, date, total), formatValue)
+            : null,
         });
       },
     },
@@ -281,9 +306,14 @@ export function FinancialChart({
               : [4, 4, 0, 0]
             : [0, 0, 0, 0];
 
+          const restated =
+            hasValue && isRestated(shownPoint(series.name, date, point.value));
+
           return {
             value: point?.value || 0,
-            itemStyle: { borderRadius },
+            itemStyle: restated
+              ? { borderRadius, decal: RESTATED_DECAL }
+              : { borderRadius },
           };
         });
 
@@ -511,8 +541,44 @@ export function FinancialChart({
           onGrowthLineToggle={onGrowthLineToggle}
         />
       )}
+      <p className="mt-3 text-xs text-muted-foreground">
+        {basisLine(
+          lineSeries.flatMap(series => series.data),
+          "hatched bars"
+        )}
+      </p>
     </div>
   );
+}
+
+/**
+ * The API point a bar draws, by series name and period. A segment is that
+ * point only where it draws the point's value: the gray remainder takes the
+ * metric's own name and draws the total less its members.
+ */
+function pointLookup(
+  data: FinancialData
+): (
+  name: string,
+  date: string,
+  value: number
+) => FinancialDataPoint | undefined {
+  const byName = new Map<string, Map<string, FinancialDataPoint>>();
+  const add = (series: FinancialDataSeries) => {
+    if (byName.has(series.name)) return;
+    byName.set(
+      series.name,
+      new Map(series.data.map(point => [point.date, point]))
+    );
+  };
+  data.series.forEach(add);
+  if (data.total) add(data.total);
+  return (name, date, value) => {
+    const point = byName.get(name)?.get(date);
+    if (!point) return undefined;
+    const scale = Math.max(Math.abs(point.value), 1);
+    return Math.abs(point.value - value) <= scale * 1e-9 ? point : undefined;
+  };
 }
 
 function buildLegendGroups(stack: { segments: StackSegment[] }): LegendGroup[] {
@@ -937,6 +1003,8 @@ function renderTooltip({
   formatValue,
   growth,
   activeSelection,
+  noteFor,
+  totalNote,
 }: {
   label: string;
   leaves: PeriodLeaf[];
@@ -946,6 +1014,8 @@ function renderTooltip({
   formatValue: (value: number) => string;
   growth: number | null;
   activeSelection: string[];
+  noteFor: (name: string, value: number) => string | null;
+  totalNote: string | null;
 }): string {
   const colors = new Map<string, string>();
   const groupColors = new Map<string, string>();
@@ -1032,6 +1102,7 @@ function renderTooltip({
           value: formatValue(leaf.value),
           indent: true,
           emphasized: emphasized(leaf.name, row.name),
+          note: noteFor(leaf.name, leaf.value),
         });
       }
     } else if (row.leaf.value !== 0) {
@@ -1041,6 +1112,7 @@ function renderTooltip({
         value: formatValue(row.leaf.value),
         share: shareLabel(row.leaf.value, total),
         emphasized: emphasized(row.leaf.name),
+        note: noteFor(row.leaf.name, row.leaf.value),
       });
     }
   }
@@ -1049,6 +1121,7 @@ function renderTooltip({
       <div style="border-top: 1px solid #e2e8f0; margin-top: 8px; padding-top: 8px; font-weight: 600; color: #1e293b;">
         Total: ${formatValue(total)}
       </div>`;
+  if (totalNote && rows.length > 1) html += noteLine(totalNote, 0);
 
   if (growth !== null) {
     const growthColor = growth >= 0 ? "#10b981" : "#ef4444";
@@ -1071,6 +1144,7 @@ function tooltipRow({
   indent = false,
   strong = false,
   emphasized = false,
+  note = null,
 }: {
   color: string;
   label: string;
@@ -1079,13 +1153,21 @@ function tooltipRow({
   indent?: boolean;
   strong?: boolean;
   emphasized?: boolean;
+  note?: string | null;
 }): string {
   const weight = strong || emphasized ? "600" : "400";
-  return `
+  const row = `
     <div style="display: flex; align-items: center; margin-bottom: 4px; padding-left: ${indent ? 16 : 0}px;">
       <span style="display: inline-block; width: 10px; height: 10px; background-color: ${color}; margin-right: 8px; border-radius: 2px; flex-shrink: 0;"></span>
       <span style="color: #64748b; font-weight: ${weight};">${escapeHtml(label)}: ${value}${share ? ` · ${share}` : ""}</span>
     </div>`;
+  return note ? row + noteLine(note, indent ? 34 : 18) : row;
+}
+
+/** The other basis of the figure above it, in small type. */
+function noteLine(note: string, indent: number): string {
+  return `
+    <div style="margin: -2px 0 6px; padding-left: ${indent}px; color: #b45309; font-size: 11px;">${escapeHtml(note)}</div>`;
 }
 
 function shareLabel(value: number, total: number): string | undefined {

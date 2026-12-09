@@ -1,5 +1,6 @@
 import { StatementType } from "@/lib/services/protocol";
 import { API_BASE_URL } from "@/lib/services/api-base";
+import { BasisFields, parseBasis } from "@/lib/basis";
 
 // In-memory cache (dedupes concurrent requests too)
 const availableMetricsCache = new Map<string, Promise<FinancialMetric[]>>();
@@ -16,6 +17,9 @@ interface RawMetricValue {
   value: string | number;
   fiscal_year?: number;
   fiscal_quarter?: number;
+  basis?: string | null;
+  original_value?: string | number | null;
+  restated_value?: string | number | null;
 }
 
 interface RawMetricSeries {
@@ -64,6 +68,7 @@ function parseMetricSeries(raw: RawMetricSeries[]): FinancialDataSeries[] {
           : parseFloat(value.value) || 0,
       fiscal_year: value.fiscal_year,
       fiscal_quarter: value.fiscal_quarter,
+      ...parseBasis(value),
     }));
 
     data.sort((a, b) => a.date.localeCompare(b.date));
@@ -104,7 +109,7 @@ export interface DimensionBreakdown {
   fiscal_years?: number[];
 }
 
-export interface FinancialDataPoint {
+export interface FinancialDataPoint extends BasisFields {
   date: string;
   value: number;
   /** Absent from a short response; the filings give it instead. */
@@ -347,24 +352,18 @@ export class FinancialDataService {
         abstracts?: string[];
         concept?: string;
         abstract_concepts?: string[];
-        values?: Array<{
-          period_end: string;
-          value: string | number;
-          fiscal_quarter?: number;
-        }>;
+        values?: RawMetricValue[];
       }) => {
+        // A short response carries the two bases only where they differ.
         const data: FinancialDataPoint[] = (item.values || []).map(
-          (valueItem: {
-            period_end: string;
-            value: string | number;
-            fiscal_quarter?: number;
-          }) => ({
+          (valueItem: RawMetricValue) => ({
             date: valueItem.period_end,
             value:
               typeof valueItem.value === "number"
                 ? valueItem.value
                 : parseFloat(valueItem.value) || 0,
             fiscal_quarter: valueItem.fiscal_quarter,
+            ...parseBasis(valueItem),
           })
         );
 

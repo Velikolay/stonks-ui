@@ -4,10 +4,12 @@ import { endLabel, labelDates, periodLabel } from "@/lib/fiscal-period";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   FinancialData,
+  FinancialDataPoint,
   StatementData,
   FinancialDataService,
   FinancialFiling,
 } from "@/lib/services/financial-data";
+import { basisLine, basisNote, hasLaterPrint, isRestated } from "@/lib/basis";
 import {
   AdminService,
   ConceptNormalizationOverride,
@@ -23,6 +25,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { MiniTrendChart } from "./mini-trend-chart";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -238,10 +241,7 @@ interface MetricRowProps {
     concept?: string;
     metric?: {
       normalized_label: string;
-      data: Array<{
-        date: string;
-        value: number;
-      }>;
+      data: FinancialDataPoint[];
     };
   };
   sortedDates: string[];
@@ -371,9 +371,27 @@ const MetricRow = React.memo(function MetricRow({
       {sortedDates.map(date => {
         const dataPoint = item.metric?.data.find(d => d.date === date);
         const value = dataPoint ? dataPoint.value : 0;
+        const note = basisNote(dataPoint, formatValue);
         return (
-          <TableCell key={date} className="text-right">
-            {formatValue(value)}
+          <TableCell
+            key={date}
+            className="text-right"
+            title={note ?? undefined}
+          >
+            {isRestated(dataPoint) && (
+              <span
+                aria-label="Restated"
+                className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle"
+              />
+            )}
+            <span
+              className={cn(
+                hasLaterPrint(dataPoint) &&
+                  "underline decoration-dotted decoration-muted-foreground/50 underline-offset-4"
+              )}
+            >
+              {formatValue(value)}
+            </span>
           </TableCell>
         );
       })}
@@ -1032,6 +1050,12 @@ export function FinancialTable({
           })}
         </TableBody>
       </Table>
+      <p className="mt-3 px-2 text-xs text-muted-foreground">
+        {basisLine(
+          filteredMetrics.flatMap(metric => metric.data),
+          "cells marked with a dot"
+        )}
+      </p>
 
       <Dialog open={!!selectedMetric} onOpenChange={handleCloseDialog}>
         <DialogContent className="!max-w-[95vw] w-full">
