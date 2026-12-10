@@ -18,8 +18,8 @@ import {
   KpiSection,
   KpiSeries,
   KpisService,
-  StockSplit,
 } from "@/lib/services/kpis";
+import { SplitsService, StockSplit } from "@/lib/services/splits";
 import { GuidanceTable } from "./guidance-table";
 import { KpiCard } from "./kpi-card";
 import {
@@ -199,7 +199,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
     let cancelled = false;
     // Another company's splits are never drawn while this one's load.
     setSplits([]);
-    KpisService.getSplits(ticker)
+    SplitsService.getSplits(ticker)
       .then(data => {
         if (!cancelled) setSplits(data);
       })
