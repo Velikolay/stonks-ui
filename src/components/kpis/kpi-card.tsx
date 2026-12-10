@@ -6,7 +6,8 @@ import { ExternalLink, Flag } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { formatChange, formatKpi } from "@/lib/format-kpi";
-import type { Granularity, StockSplit } from "@/lib/services/kpis";
+import type { Granularity } from "@/lib/services/kpis";
+import type { StockSplit } from "@/lib/services/splits";
 import { formatPoint, KpiChart, layerColor, type SplitMark } from "./kpi-chart";
 import {
   chartForm,
