@@ -120,7 +120,7 @@ export class KpisService {
 
   /** The company's stock splits, to mark on per-share charts. */
   static async getSplits(ticker: string): Promise<StockSplit[]> {
-    const url = new URL(`${API_BASE_URL}/kpis/splits`);
+    const url = new URL(`${API_BASE_URL}/splits/`);
     url.searchParams.set("ticker", ticker);
     return getJson<StockSplit[]>(url, "stock splits");
   }
