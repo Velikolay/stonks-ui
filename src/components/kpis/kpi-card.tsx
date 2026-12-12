@@ -8,31 +8,51 @@ import { cn } from "@/lib/utils";
 import { formatChange, formatKpi } from "@/lib/format-kpi";
 import type { Granularity } from "@/lib/services/kpis";
 import type { StockSplit } from "@/lib/services/splits";
-import { formatPoint, KpiChart, layerColor, type SplitMark } from "./kpi-chart";
+import {
+  formatPoint,
+  type GapMark,
+  KpiChart,
+  layerColor,
+  type SplitMark,
+} from "./kpi-chart";
 import {
   chartForm,
   halfFits,
   isGuidanceLayer,
   KpiGroup,
+  KpiView,
+  lastResultOrder,
   Layer,
   LAYER_NAMES,
   layersOf,
+  type Period,
+  periodsAfter,
   periodsOf,
   PointValue,
   ViewSeries,
   yearEarlier,
 } from "./kpi-model";
-import { useChartTheme } from "./kpi-theme";
+import { type ChartTheme, useChartTheme } from "./kpi-theme";
 import type { ReviewFact } from "@/lib/services/kpi-review";
 import { factPeriod, type Placement } from "./review/review-format";
 import { KpiReviewPanel, Selection } from "./review/kpi-review-panel";
 import type { KpiReview } from "./review/use-kpi-review";
 
 interface KpiCardProps {
+  /** The KPI on the timeline its card is drawn on. */
   group: KpiGroup;
-  granularity: Granularity;
+  /**
+   * The same KPI on the other timeline. Its guidance and proposals are drawn
+   * on that timeline's view only; the card points there.
+   */
+  other?: KpiGroup | null;
   /** Periods before this fiscal year are left out; null shows them all. */
   fromFiscalYear: number | null;
+  /**
+   * The company's latest result on each timeline, by period order: a chart
+   * that stops before it runs on to it, the periods after marked as a gap.
+   */
+  latestByTimeline?: Record<Granularity, number | null>;
   /** The company's fiscal calendar, for the end month of a period no result gives. */
   calendar?: FiscalCalendar | null;
   /** The company's stock splits, marked on a per-share KPI's chart. */
@@ -49,6 +69,135 @@ interface KpiCardProps {
 const SECONDARY = "text-slate-600 dark:text-slate-400";
 
 type Shown = "both" | "results" | "guidance";
+
+/**
+ * A view's periods in the range, run on to the company's latest result when
+ * the view's results stop before it; the periods after the last result are
+ * the gap the chart marks.
+ */
+function withGap(
+  periods: Period[],
+  view: KpiView,
+  layers: Layer[],
+  granularity: Granularity,
+  halfYearly: boolean,
+  fromFiscalYear: number | null,
+  latest: number | null,
+  calendar: FiscalCalendar | null
+): { periods: Period[]; gap: GapMark | null } {
+  const last = lastResultOrder(view);
+  if (
+    !layers.includes("result") ||
+    last === null ||
+    latest === null ||
+    last >= latest
+  ) {
+    return { periods, gap: null };
+  }
+  // A KPI that changed cadence steps as its last result does: Netflix's
+  // hours viewed are quarters to 2015 and halves since, so after H1 the
+  // next period due is H2, not Q3.
+  const byHalves =
+    halfYearly ||
+    view.series.some(s => Boolean(s.layers.result.get(last)?.fiscal_half));
+  const lastName =
+    periods.find(p => p.order === last)?.label ??
+    periodsAfter(last - 1, last, granularity, byHalves, calendar)[0]?.label ??
+    "";
+  const first =
+    fromFiscalYear === null
+      ? last
+      : Math.max(
+          last,
+          (granularity === "yearly" ? fromFiscalYear : fromFiscalYear * 4) - 1
+        );
+  const have = new Set(periods.map(p => p.order));
+  const after = periodsAfter(first, latest, granularity, byHalves, calendar);
+  const all = [...periods, ...after.filter(p => !have.has(p.order))].sort(
+    (a, b) => a.order - b.order
+  );
+  // A half-yearly KPI's quarters in between are not periods it owes.
+  const inGap = all.filter(
+    p =>
+      p.order > last &&
+      p.order <= latest &&
+      (!byHalves || granularity === "yearly" || (p.order % 4) % 2 === 1)
+  );
+  if (!inGap.length) return { periods, gap: null };
+  return {
+    periods: all,
+    gap: {
+      from: inGap[0].label,
+      to: inGap[inGap.length - 1].label,
+      label: "Not reported",
+      periods: inGap.length,
+      last: lastName,
+      latest: inGap[inGap.length - 1].label,
+    },
+  };
+}
+
+/** How a result compares with what was guided. */
+function versusGuided(value: PointValue, unit: string): string | null {
+  const actual = value.actual;
+  if (actual === null || actual === undefined) return null;
+  const { low, high } = value;
+  if (
+    low !== null &&
+    low !== undefined &&
+    high !== null &&
+    high !== undefined &&
+    low !== high
+  ) {
+    if (actual > high) {
+      const over = formatChange(actual, high, unit);
+      return over ? `${over} above the range` : "above the range";
+    }
+    if (actual < low) {
+      const under = formatChange(actual, low, unit);
+      return under ? `${under} below the range` : "below the range";
+    }
+    return "within the range";
+  }
+  const change = formatChange(actual, value.value, unit);
+  return change ? `${change} vs guided` : null;
+}
+
+/** The layers drawn, each with its key: a layer's hue, or a member's. */
+function LayerLegend({
+  layers,
+  single,
+  theme,
+}: {
+  layers: Layer[];
+  single: boolean;
+  theme: ChartTheme;
+}) {
+  return (
+    <ul
+      className={cn("flex flex-wrap gap-x-4 gap-y-1 text-xs", SECONDARY)}
+      aria-label="Layers"
+    >
+      {layers.map(layer => (
+        <li key={layer} className="inline-flex items-center gap-1.5">
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-[2px]"
+            style={{
+              background: single
+                ? layerColor(theme, layer, 0, true)
+                : layer === "proposed_result" || layer === "proposed_guidance"
+                  ? "repeating-linear-gradient(45deg, #888 0 2px, transparent 2px 4px)"
+                  : "#888",
+              opacity: !single && isGuidanceLayer(layer) ? 0.5 : 1,
+            }}
+            aria-hidden
+          />
+          {LAYER_NAMES[layer]}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function SourceLink({ value }: { value: PointValue }) {
   return (
@@ -73,6 +222,7 @@ function SourceRow({
   color,
   showName,
   showLayer,
+  issues = [],
   onReport,
 }: {
   series: ViewSeries;
@@ -82,9 +232,13 @@ function SourceRow({
   color: string;
   showName: boolean;
   showLayer: boolean;
+  /** For guidance: every issue for the period, the drawn one among them. */
+  issues?: PointValue[];
   /** Review mode: report an issue with this very value. */
   onReport?: () => void;
 }) {
+  const outcome = isGuidanceLayer(layer) ? versusGuided(value, unit) : null;
+  const others = issues.filter(issue => issue !== value);
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -134,14 +288,55 @@ function SourceRow({
       >
         {value.source_quote}
       </p>
+      {outcome && value.actual !== null && value.actual !== undefined && (
+        <p className={cn("text-xs", SECONDARY)}>
+          Result {formatKpi(value.actual, unit)}, {outcome}
+        </p>
+      )}
+      {others.length > 0 && (
+        <div className="space-y-0.5">
+          <p className={cn("text-xs", SECONDARY)}>
+            {others.length === 1
+              ? "Also issued for this period:"
+              : `${others.length} other issues for this period:`}
+          </p>
+          <ul className="space-y-0.5 text-xs">
+            {others.map((issue, index) => (
+              <li
+                // Two documents can issue one figure on one day.
+                key={`${issue.issued_date}-${index}`}
+                className="flex flex-wrap items-center gap-x-2"
+              >
+                <span className={cn("tabular-nums", SECONDARY)}>
+                  {issue.issued_date}
+                </span>
+                <span className="font-medium tabular-nums">
+                  {formatPoint(issue, unit)}
+                </span>
+                <a
+                  href={issue.source_link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={issue.source_quote}
+                  className="inline-flex items-center gap-1 underline underline-offset-2 hover:no-underline"
+                >
+                  Open
+                  <ExternalLink className="h-3 w-3" aria-hidden />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
 
 export function KpiCard({
   group,
-  granularity,
+  other = null,
   fromFiscalYear,
+  latestByTimeline,
   calendar = null,
   splits = [],
   initialCut,
@@ -150,6 +345,7 @@ export function KpiCard({
   onShowAllHistory,
 }: KpiCardProps) {
   const theme = useChartTheme();
+  const granularity = group.granularity;
   // Open on the cut `?cut=` asks for, else on the first with results: a KPI
   // reported only by member may carry guidance on its total alone.
   const [viewId, setViewId] = useState(
@@ -167,7 +363,7 @@ export function KpiCard({
 
   // Only cuts and layers with a period in the range shown are offered: one
   // with none would leave an empty chart, or no card at all.
-  const inRange = (v: KpiGroup["views"][number], only?: Layer[]) =>
+  const inRange = (v: KpiView, only?: Layer[]): boolean =>
     periodsOf(v, granularity, fromFiscalYear, only).length > 0;
   const views = group.views.filter(v => inRange(v));
   const offered = views.length ? views : group.views;
@@ -184,12 +380,45 @@ export function KpiCard({
       shown === "both" ||
       (shown === "guidance") === isGuidanceLayer(layer)
   );
-  const periods = useMemo(
-    () => periodsOf(view, granularity, fromFiscalYear, layers, calendar),
-    // `layers` is rebuilt every render; its names are what matter.
+  const latestHere = latestByTimeline?.[granularity] ?? null;
+  // `layers` is rebuilt every render; its names are what matter.
+  const layerKey = layers.join();
+  const { periods, gap } = useMemo(
+    () =>
+      withGap(
+        periodsOf(view, granularity, fromFiscalYear, layers, calendar),
+        view,
+        layers,
+        granularity,
+        group.halfYearly,
+        fromFiscalYear,
+        latestHere,
+        calendar
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view, granularity, fromFiscalYear, layers.join(), calendar]
+    [
+      view,
+      granularity,
+      fromFiscalYear,
+      layerKey,
+      calendar,
+      group.halfYearly,
+      latestHere,
+    ]
   );
+
+  // What the other timeline holds that this one cannot draw: full-year
+  // guidance beside quarterly results, proposals for full years. A note
+  // points there; the yearly view draws it.
+  const otherHolds = other
+    ? (["guidance", "proposed_guidance", "proposed_result"] as Layer[]).filter(
+        layer =>
+          other.views.some(
+            v => periodsOf(v, other.granularity, fromFiscalYear, [layer]).length
+          )
+      )
+    : [];
+
   // A per-share figure is kept as first printed, so a split shows as a step;
   // the chart marks where the share count changed.
   const splitMarks = useMemo<SplitMark[]>(
@@ -304,16 +533,21 @@ export function KpiCard({
   });
   const selection = selectionOf(sources[reportFrom ?? 0] ?? undefined);
 
+  /** The card's KPI on a fact's timeline. */
+  const groupFor = (yearly: boolean): KpiGroup | null =>
+    yearly === (granularity === "yearly") ? group : other;
+
   // Whether the KPI keeps an accepted value of the fact's kind for its cut
   // and period, once the fact is rejected: if not, the rejection leaves a
-  // gap. A period of another span than the card shows is not known here.
+  // gap.
   const periodHasValue = (fact: ReviewFact): boolean => {
     const yearly = !fact.fiscal_quarter;
-    if (yearly !== (granularity === "yearly")) return false;
+    const owner = groupFor(yearly);
+    if (!owner) return false;
     const order = yearly
       ? fact.fiscal_year
       : fact.fiscal_year * 4 + (fact.fiscal_quarter as number) - 1;
-    const cut = group.views.find(v => v.id === (fact.axis || "total"));
+    const cut = owner.views.find(v => v.id === (fact.axis || "total"));
     const series = fact.axis
       ? cut?.series.find(s => s.name === fact.member)
       : cut?.series[0];
@@ -330,14 +564,14 @@ export function KpiCard({
     }
     const yearly = !fact.fiscal_quarter || fact.period_months === 12;
     if (yearly !== (granularity === "yearly")) {
-      const other: Granularity = yearly ? "yearly" : "quarterly";
+      const target: Granularity = yearly ? "yearly" : "quarterly";
       return {
         onChart: false,
         reason: yearly ? "a full year" : "a quarter",
         action: onGranularityChange
           ? {
               label: yearly ? "Show yearly" : "Show quarterly",
-              run: () => onGranularityChange(other),
+              run: () => onGranularityChange(target),
             }
           : undefined,
       };
@@ -394,6 +628,18 @@ export function KpiCard({
     return { onChart: true };
   };
 
+  // Where the other timeline holds guidance or proposals, the card says so
+  // and offers the switch: "Full-year guidance and proposals on the yearly
+  // view".
+  const otherNote = otherHolds.length
+    ? `${other?.granularity === "yearly" ? "Full-year" : "Quarterly"} ${[
+        otherHolds.includes("guidance") ? "guidance" : "",
+        otherHolds.some(l => l !== "guidance") ? "proposals" : "",
+      ]
+        .filter(Boolean)
+        .join(" and ")} on the ${other?.granularity} view`
+    : null;
+
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -405,6 +651,23 @@ export function KpiCard({
             {group.halfYearly && (
               <p className={cn("mt-0.5 text-xs", SECONDARY)}>
                 Published twice a year
+              </p>
+            )}
+            {otherNote && other && (
+              <p className={cn("mt-0.5 text-xs", SECONDARY)}>
+                {otherNote}
+                {onGranularityChange && (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      className="underline underline-offset-2"
+                      onClick={() => onGranularityChange(other.granularity)}
+                    >
+                      Show {other.granularity}
+                    </button>
+                  </>
+                )}
               </p>
             )}
             {headline && (
@@ -422,6 +685,12 @@ export function KpiCard({
                     : ""}
                 </span>
               </div>
+            )}
+            {gap && (
+              <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-400">
+                Not reported after {gap.last}; the company has reported through{" "}
+                {gap.latest}
+              </p>
             )}
           </div>
           {offered.length > 1 && (
@@ -481,29 +750,7 @@ export function KpiCard({
         )}
 
         {(layers.length > 1 || layers.some(l => l !== "result")) && (
-          <ul
-            className={cn("flex flex-wrap gap-x-4 gap-y-1 text-xs", SECONDARY)}
-            aria-label="Layers"
-          >
-            {layers.map(layer => (
-              <li key={layer} className="inline-flex items-center gap-1.5">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-[2px]"
-                  style={{
-                    background: single
-                      ? layerColor(theme, layer, 0, true)
-                      : layer === "proposed_result" ||
-                          layer === "proposed_guidance"
-                        ? "repeating-linear-gradient(45deg, #888 0 2px, transparent 2px 4px)"
-                        : "#888",
-                    opacity: !single && isGuidanceLayer(layer) ? 0.5 : 1,
-                  }}
-                  aria-hidden
-                />
-                {LAYER_NAMES[layer]}
-              </li>
-            ))}
-          </ul>
+          <LayerLegend layers={layers} single={single} theme={theme} />
         )}
 
         {view.series.length > 1 && (
@@ -599,6 +846,7 @@ export function KpiCard({
             selectedOrder={selected.order}
             onSelect={setSelectedOrder}
             splits={splitMarks}
+            gap={gap}
           />
         )}
 
@@ -626,6 +874,11 @@ export function KpiCard({
                 color={layerColor(theme, layer, s.slot, single)}
                 showName={!single}
                 showLayer={layers.length > 1 || layer !== "result"}
+                issues={
+                  layer === "guidance"
+                    ? s.issues.get(selected.order)
+                    : undefined
+                }
                 onReport={
                   review
                     ? () => {
@@ -638,7 +891,9 @@ export function KpiCard({
             ))
           ) : (
             <p className={cn("text-sm", SECONDARY)}>
-              Nothing reported for this period.
+              {gap && selected.order > (lastResultOrder(view) ?? Infinity)
+                ? `Not reported: the last figure is for ${gap.last}.`
+                : "Nothing reported for this period."}
             </p>
           )}
         </div>

@@ -116,63 +116,87 @@ export function ReviewBar({
 }
 
 /**
- * KPIs with facts read from prose, or issues, but no card on the page: only
- * rejected facts so far, or no values in the range shown.
+ * KPIs with prose facts or open issues and no card: every fact rejected, so
+ * nothing is drawn. Nothing there awaits a decision (each proposal is on a
+ * chart), so the list is folded; it is where a rejection is reopened. A KPI
+ * with figures before the range or on the other timeline is left to the
+ * switch that draws it, unless an open issue names it.
  */
 export function UnchartedProposals({
   review,
   charted,
+  offPage,
 }: {
   review: KpiReview;
   charted: Set<string>;
+  /** KPIs with figures a switch draws: all history, or the other timeline. */
+  offPage: Set<string>;
 }) {
+  // Null until the reader toggles it: then the list's own default holds.
+  const [open, setOpen] = useState<boolean | null>(null);
   const kpis = new Map<string, { label: string; unit: string }>();
   for (const [kpi, facts] of review.factsByKpi) {
-    if (charted.has(kpi)) continue;
+    if (charted.has(kpi) || offPage.has(kpi)) continue;
     kpis.set(kpi, {
       label: facts[0].label ?? kpi,
       unit: facts[0].unit ?? "count",
     });
   }
+  let withIssues = 0;
   for (const kpi of review.issuesByKpi.keys()) {
-    if (kpi && !charted.has(kpi) && !kpis.has(kpi)) {
-      kpis.set(kpi, { label: kpi, unit: "count" });
+    if (!kpi || charted.has(kpi)) continue;
+    withIssues += 1;
+    if (!kpis.has(kpi)) {
+      const facts = review.factsByKpi.get(kpi);
+      kpis.set(kpi, {
+        label: facts?.[0].label ?? kpi,
+        unit: facts?.[0].unit ?? "count",
+      });
     }
   }
   if (!kpis.size) return null;
   const ordered = [...kpis.entries()].sort((a, b) =>
     a[1].label.localeCompare(b[1].label)
   );
+  // An open issue needs action, so a list holding one starts open.
+  const shown = open ?? withIssues > 0;
 
   return (
     <section>
-      <h2 className="mb-1 text-xl font-semibold text-slate-900 dark:text-slate-100">
-        To review: KPIs without a chart
-      </h2>
-      <p className={`mb-4 text-sm ${SECONDARY}`}>
-        Facts read from prose for KPIs not drawn above: KPIs whose facts were
-        all rejected, and KPIs with no values in this range.
-      </p>
-      <div className="grid gap-6 lg:grid-cols-2">
-        {ordered.map(([kpi, { label, unit }]) => (
-          <Card key={kpi}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base font-medium">{label}</CardTitle>
-              <CardDescription className="font-mono text-xs">
-                {kpi}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <KpiReviewPanel
-                review={review}
-                kpi={kpi}
-                label={label}
-                unit={unit}
-              />
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      <button
+        type="button"
+        className={`text-sm underline underline-offset-2 ${SECONDARY}`}
+        aria-expanded={shown}
+        onClick={() => setOpen(!shown)}
+      >
+        {shown ? "Hide" : "Show"}{" "}
+        {kpis.size === 1 ? "1 KPI" : `${kpis.size} KPIs`} with no chart
+        {withIssues > 0
+          ? `, ${withIssues} with open issues`
+          : ": every fact read from prose was rejected"}
+      </button>
+      {shown && (
+        <div className="mt-4 grid gap-6 lg:grid-cols-2">
+          {ordered.map(([kpi, { label, unit }]) => (
+            <Card key={kpi}>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base font-medium">{label}</CardTitle>
+                <CardDescription className="font-mono text-xs">
+                  {kpi}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <KpiReviewPanel
+                  review={review}
+                  kpi={kpi}
+                  label={label}
+                  unit={unit}
+                />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
