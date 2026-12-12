@@ -4,13 +4,7 @@ import { calendarOf } from "@/lib/fiscal-period";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import {
   Granularity,
@@ -20,7 +14,6 @@ import {
   KpisService,
 } from "@/lib/services/kpis";
 import { SplitsService, StockSplit } from "@/lib/services/splits";
-import { GuidanceTable } from "./guidance-table";
 import { KpiCard } from "./kpi-card";
 import {
   byRecency,
@@ -29,6 +22,8 @@ import {
   KpiGroup,
   latestFiscalYear,
   latestReported,
+  latestResultOrder,
+  LAYERS,
   periodsOf,
   recencyOf,
   STALE_YEARS,
@@ -68,13 +63,7 @@ const SECTIONS: Array<{ key: KpiSection; title: string }> = [
  * no half beside a quarterly year, so a cut's halves join its quarters as
  * they are.
  */
-async function loadKpis(
-  ticker: string,
-  granularity: Granularity
-): Promise<KpiSeries[]> {
-  if (granularity !== "quarterly") {
-    return KpisService.getKpis(ticker, granularity);
-  }
+async function loadQuarterly(ticker: string): Promise<KpiSeries[]> {
   const [quarterly, halfYearly] = await Promise.all([
     KpisService.getKpis(ticker, "quarterly"),
     KpisService.getKpis(ticker, "half_yearly").catch(() => []),
@@ -88,6 +77,35 @@ async function loadKpis(
     return { ...s, values: [...s.values, ...halves.values] };
   });
   return [...merged, ...halvesOf.values()];
+}
+
+/**
+ * Both timelines at once: a card on one says what the other holds for its
+ * KPI (full-year guidance beside quarterly results), and the page counts
+ * the KPIs only the other one draws. Switching needs no reload.
+ */
+type ByTimeline<T> = Record<Granularity, T>;
+
+async function loadKpis(ticker: string): Promise<ByTimeline<KpiSeries[]>> {
+  const [quarterly, yearly] = await Promise.all([
+    loadQuarterly(ticker),
+    KpisService.getKpis(ticker, "yearly"),
+  ]);
+  return { quarterly, yearly };
+}
+
+const OTHER: ByTimeline<Granularity> = {
+  quarterly: "yearly",
+  yearly: "quarterly",
+};
+
+/** A card: the KPI on the page's timeline, and on the other one. */
+interface CardSpec {
+  group: KpiGroup;
+  /** The same KPI on the other timeline, which the card points to. */
+  other: KpiGroup | null;
+  /** Its first fiscal year: the range's, or earlier for proposals before it. */
+  fromFiscalYear: number | null;
 }
 
 function Segmented<T extends string>({
@@ -144,11 +162,38 @@ function writeGranularity(granularity: Granularity) {
 }
 
 /** Whether a KPI has proposed facts waiting for review. */
-function hasProposals(group: KpiGroup): boolean {
-  return group.views.some(view =>
-    view.series.some(
-      s =>
-        s.layers.proposed_result.size > 0 || s.layers.proposed_guidance.size > 0
+function hasProposals(group: KpiGroup | undefined): boolean {
+  return Boolean(
+    group?.views.some(view =>
+      view.series.some(
+        s =>
+          s.layers.proposed_result.size > 0 ||
+          s.layers.proposed_guidance.size > 0
+      )
+    )
+  );
+}
+
+/** The earliest fiscal year a KPI has a proposal for, on its timeline. */
+function firstProposalYear(group: KpiGroup): number | null {
+  let first: number | null = null;
+  for (const view of group.views) {
+    for (const layer of ["proposed_result", "proposed_guidance"] as const) {
+      const years = periodsOf(view, group.granularity, null, [layer]).map(
+        p => p.fiscalYear
+      );
+      for (const year of years)
+        if (first === null || year < first) first = year;
+    }
+  }
+  return first;
+}
+
+/** Whether a group draws anything from this fiscal year on. */
+function inRange(group: KpiGroup | undefined, from: number | null): boolean {
+  return Boolean(
+    group?.views.some(
+      view => periodsOf(view, group.granularity, from, LAYERS).length > 0
     )
   );
 }
@@ -166,7 +211,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
       RANGES.find(r => String(r.years ?? "all") === searchParams.get("range"))
         ?.label ?? "10 years"
   );
-  const [series, setSeries] = useState<KpiSeries[] | null>(null);
+  const [series, setSeries] = useState<ByTimeline<KpiSeries[]> | null>(null);
   const [guidance, setGuidance] = useState<GuidanceIssue[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -179,7 +224,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    loadKpis(ticker, granularity)
+    loadKpis(ticker)
       .then(data => {
         if (!cancelled) setSeries(data);
       })
@@ -192,7 +237,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [ticker, granularity, version]);
+  }, [ticker, version]);
 
   const [splits, setSplits] = useState<StockSplit[]>([]);
   useEffect(() => {
@@ -225,44 +270,89 @@ export function KpisPage({ ticker }: KpisPageProps) {
     };
   }, [ticker, version]);
 
+  const reviewing = review !== null;
   const proposals = review?.proposals;
   const accepted = review?.accepted;
-  const groups = useMemo(
-    () =>
-      series
-        ? groupKpis(series, granularity, { guidance, proposals, accepted })
-        : [],
-    [series, granularity, guidance, proposals, accepted]
+  const timelines = useMemo<ByTimeline<KpiGroup[]> | null>(() => {
+    if (!series) return null;
+    const extras = { guidance, proposals, accepted };
+    return {
+      quarterly: groupKpis(series.quarterly, "quarterly", extras),
+      yearly: groupKpis(series.yearly, "yearly", extras),
+    };
+  }, [series, guidance, proposals, accepted]);
+  const allSeries = useMemo(
+    () => (series ? [...series.quarterly, ...series.yearly] : []),
+    [series]
   );
   // Where a period's end month comes from when no result gives it: guidance
   // for a quarter that has not ended yet.
   const calendar = useMemo(
-    () => (series ? calendarOf(series.flatMap(s => s.values)) : null),
-    [series]
+    () => (series ? calendarOf(allSeries.flatMap(s => s.values)) : null),
+    [series, allSeries]
   );
   const years = RANGES.find(r => r.label === range)?.years ?? null;
-  const latestYear = series ? latestFiscalYear(series) : null;
+  const latestYear = series ? latestFiscalYear(allSeries) : null;
   const fromFiscalYear =
     years !== null && latestYear !== null ? latestYear - years + 1 : null;
+  // The company's latest result on each timeline: a card that stops before
+  // it shows the gap up to it.
+  const latestByTimeline = useMemo<ByTimeline<number | null>>(
+    () => ({
+      quarterly: timelines ? latestResultOrder(timelines.quarterly) : null,
+      yearly: timelines ? latestResultOrder(timelines.yearly) : null,
+    }),
+    [timelines]
+  );
 
-  // A KPI the company stopped reporting has nothing in a recent range; it is
-  // counted, not drawn as an empty card.
-  const inRange = (group: KpiGroup) =>
-    group.views.some(
-      view => periodsOf(view, granularity, fromFiscalYear).length > 0
-    );
-  const shown = groups.filter(inRange);
-  const hidden = groups.length - shown.length;
+  // One card a KPI with figures on the page's timeline in the range. In
+  // review, a KPI whose proposals all precede the range is drawn from its
+  // first proposal, so every proposal is on a chart. A KPI the company
+  // stopped reporting has nothing in a recent range, and one reported only
+  // for full years nothing by quarter (or the reverse): each is counted,
+  // with the switch that draws it, not drawn as an empty card.
+  const { cards, hidden, elsewhere, offPage } = useMemo(() => {
+    const out: CardSpec[] = [];
+    // KPIs with no card here that a switch draws: all history, or the
+    // other timeline.
+    const offPage = new Set<string>();
+    if (!timelines) return { cards: out, hidden: 0, elsewhere: 0, offPage };
+    const here = new Map(timelines[granularity].map(g => [g.kpi, g]));
+    const there = new Map(timelines[OTHER[granularity]].map(g => [g.kpi, g]));
+    let hidden = 0;
+    let elsewhere = 0;
+    for (const kpi of new Set([...here.keys(), ...there.keys()])) {
+      const main = here.get(kpi);
+      const other = there.get(kpi) ?? null;
+      if (inRange(main, fromFiscalYear)) {
+        out.push({ group: main!, other, fromFiscalYear });
+      } else if (reviewing && hasProposals(main)) {
+        out.push({
+          group: main!,
+          other,
+          fromFiscalYear: firstProposalYear(main!),
+        });
+      } else {
+        offPage.add(kpi);
+        if (inRange(other ?? undefined, fromFiscalYear)) {
+          elsewhere += 1;
+        } else {
+          hidden += 1;
+        }
+      }
+    }
+    return { cards: out, hidden, elsewhere, offPage };
+  }, [timelines, granularity, fromFiscalYear, reviewing]);
 
   // Within a section, the most recently reported KPI first, then the one
   // with the longest record. One the company has not reported for three
   // years is folded under the section until opened.
   const recency = useMemo(
-    () => new Map(groups.map(g => [g.kpi, recencyOf(g, granularity)])),
-    [groups, granularity]
+    () => new Map(cards.map(c => [c.group.kpi, recencyOf(c.group)])),
+    [cards]
   );
   const recencyOfGroup = (group: KpiGroup) =>
-    recency.get(group.kpi) ?? recencyOf(group, granularity);
+    recency.get(group.kpi) ?? recencyOf(group);
   // Cards with a place first, in it; the rest by how recently they report.
   const byPlace = (a: KpiGroup, b: KpiGroup) =>
     a.displayOrder !== null || b.displayOrder !== null
@@ -271,10 +361,11 @@ export function KpisPage({ ticker }: KpisPageProps) {
       : byRecency(recencyOfGroup(a), recencyOfGroup(b));
   const latestOrder = latestReported(recency.values());
   // In review, a card with proposals stays open: folded, they would show
-  // nowhere, since the uncharted list skips every KPI that has a card.
-  const folds = (group: KpiGroup) =>
-    isStale(recencyOfGroup(group), latestOrder, granularity) &&
-    !(review && hasProposals(group));
+  // nowhere, since the uncharted list skips every KPI that has a card. The
+  // other timeline's proposals are drawn on its own view.
+  const folds = (card: CardSpec) =>
+    isStale(recencyOfGroup(card.group), latestOrder) &&
+    !(review && hasProposals(card.group));
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const toggle = (category: string) =>
     setOpened(previous => {
@@ -356,34 +447,39 @@ export function KpisPage({ ticker }: KpisPageProps) {
           <p className="text-slate-600 dark:text-slate-400">Loading…</p>
         )}
 
-        {series !== null && groups.length === 0 && !error && (
-          <Card>
-            <CardContent className="pt-6">
-              <p className="text-slate-600 dark:text-slate-400">
-                No KPIs have been collected for {ticker} yet.
-              </p>
-            </CardContent>
-          </Card>
-        )}
+        {series !== null &&
+          cards.length === 0 &&
+          hidden === 0 &&
+          elsewhere === 0 &&
+          !error && (
+            <Card>
+              <CardContent className="pt-6">
+                <p className="text-slate-600 dark:text-slate-400">
+                  No KPIs have been collected for {ticker} yet.
+                </p>
+              </CardContent>
+            </Card>
+          )}
 
         {/* A refetch holds the previous render, dimmed, with no layout jump. */}
         <div className={cn("space-y-10", loading && "opacity-60")}>
           {SECTIONS.map(section => {
-            const inSection = shown
-              .filter(g => g.group === section.key)
-              .sort(byPlace);
+            const inSection = cards
+              .filter(c => c.group.group === section.key)
+              .sort((a, b) => byPlace(a.group, b.group));
             if (!inSection.length) return null;
-            const current = inSection.filter(g => !folds(g));
+            const current = inSection.filter(c => !folds(c));
             const older = inSection.filter(folds);
             const open = opened.has(section.key);
-            const grid = (cards: KpiGroup[]) => (
+            const grid = (specs: CardSpec[]) => (
               <div className="grid gap-6 lg:grid-cols-2">
-                {cards.map(group => (
+                {specs.map(({ group, other, fromFiscalYear: from }) => (
                   <KpiCard
                     key={`${group.kpi}-${granularity}`}
                     group={group}
-                    granularity={granularity}
-                    fromFiscalYear={fromFiscalYear}
+                    other={other}
+                    fromFiscalYear={from}
+                    latestByTimeline={latestByTimeline}
                     calendar={calendar}
                     splits={splits}
                     initialCut={initialCut}
@@ -442,34 +538,37 @@ export function KpisPage({ ticker }: KpisPageProps) {
             </p>
           )}
 
+          {elsewhere > 0 && (
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {elsewhere === 1 ? "1 KPI has" : `${elsewhere} KPIs have`}{" "}
+              {granularity === "quarterly"
+                ? "figures in this range only for full years."
+                : "figures in this range only by quarter."}{" "}
+              <button
+                type="button"
+                className="underline underline-offset-2"
+                onClick={() => {
+                  setGranularity(OTHER[granularity]);
+                  writeGranularity(OTHER[granularity]);
+                }}
+              >
+                Show {OTHER[granularity]}
+              </button>
+            </p>
+          )}
+
           {review && (
             <UnchartedProposals
               review={review}
               charted={
                 new Set(
-                  shown
-                    .filter(g => SECTIONS.some(s => s.key === g.group))
-                    .map(g => g.kpi)
+                  cards
+                    .filter(c => SECTIONS.some(s => s.key === c.group.group))
+                    .map(c => c.group.kpi)
                 )
               }
+              offPage={offPage}
             />
-          )}
-
-          {guidance.length > 0 && (
-            <section>
-              <Card>
-                <CardHeader>
-                  <CardTitle>Guidance</CardTitle>
-                  <CardDescription>
-                    What the company said it expected, when it said it, and the
-                    result. Hover a source link for the quoted sentence.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <GuidanceTable issues={guidance} />
-                </CardContent>
-              </Card>
-            </section>
           )}
         </div>
       </div>

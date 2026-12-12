@@ -33,6 +33,11 @@ export interface ViewSeries {
   /** Its results: the same map as `layers.result`. */
   values: Map<number, PointValue>;
   layers: Record<Layer, Map<number, PointValue>>;
+  /**
+   * Every guidance issue for a period, latest issued first. The guidance
+   * layer draws one of them; the sources list them all.
+   */
+  issues: Map<number, PointValue[]>;
 }
 
 /** A way to look at a KPI: its total, or its members on one axis. */
@@ -51,6 +56,8 @@ export interface KpiGroup {
   displayOrder: number | null;
   unit: string;
   aggregation: Aggregation | null;
+  /** The timeline its views are drawn on. */
+  granularity: Granularity;
   /** True when the company publishes it twice a year, not every quarter. */
   halfYearly: boolean;
   /**
@@ -116,6 +123,8 @@ export interface PointValue extends KpiValue {
   low?: number | null;
   high?: number | null;
   issued_date?: string;
+  /** For guidance: the result it guided, once reported. */
+  actual?: number | null;
   /** A prose fact's key, which locates it whatever its id. */
   fact_key?: string;
 }
@@ -211,6 +220,7 @@ function guidancePoint(issue: GuidanceIssue): PointValue | null {
     source_quote: issue.source_quote,
     source_link: issue.source_link,
     issued_date: issue.issued_date,
+    actual: issue.actual,
   };
 }
 
@@ -445,6 +455,9 @@ export function groupKpis(
     string,
     Map<string, Map<string, Record<Layer, Map<number, PointValue>>>>
   >();
+  const issues = new Map<string, Map<number, PointValue[]>>();
+  const issuesOf = (kpi: string, axis: string, member: string) =>
+    issues.get(`${kpi}|${axis}|${member}`) ?? new Map();
   for (const p of placeAll(all, granularity, extras)) {
     const axes = tree.get(p.kpi) ?? new Map();
     tree.set(p.kpi, axes);
@@ -455,6 +468,19 @@ export function groupKpis(
     const order = periodOf(p.value, granularity).order;
     const current = layers[p.layer].get(order);
     if (!current || p.wins(current)) layers[p.layer].set(order, p.value);
+    if (p.layer === "guidance") {
+      const key = `${p.kpi}|${p.axis}|${p.member}`;
+      const byOrder = issues.get(key) ?? new Map<number, PointValue[]>();
+      issues.set(key, byOrder);
+      byOrder.set(order, [...(byOrder.get(order) ?? []), p.value]);
+    }
+  }
+  for (const byOrder of issues.values()) {
+    for (const list of byOrder.values()) {
+      list.sort((a, b) =>
+        (b.issued_date ?? "").localeCompare(a.issued_date ?? "")
+      );
+    }
   }
 
   const halves = quarterYearsOf(all);
@@ -468,7 +494,13 @@ export function groupKpis(
         id: "total",
         name: "Total",
         series: [
-          { name: info.label, slot: 0, values: total.result, layers: total },
+          {
+            name: info.label,
+            slot: 0,
+            values: total.result,
+            layers: total,
+            issues: issuesOf(kpi, "", ""),
+          },
         ],
       });
     }
@@ -499,6 +531,7 @@ export function groupKpis(
           slot,
           values: layers.result,
           layers,
+          issues: issuesOf(kpi, axis, member),
         })),
       });
     }
@@ -512,6 +545,7 @@ export function groupKpis(
       displayOrder: info.displayOrder,
       unit: info.unit,
       aggregation: info.aggregation,
+      granularity,
       halfYearly:
         results.length > 0 &&
         results.every(s => s.values.every(v => !!v.fiscal_half)),
@@ -586,9 +620,17 @@ export function latestFiscalYear(all: KpiSeries[]): number | null {
   return latest;
 }
 
+/**
+ * A period order in quarters, whatever the timeline: a year closes its
+ * fourth quarter. Cards drawn on either timeline sort and fold by it.
+ */
+function inQuarters(order: number, granularity: Granularity): number {
+  return granularity === "yearly" ? order * 4 + 3 : order;
+}
+
 /** How recent and how long a KPI's record is: what its card is ordered by. */
 export interface Recency {
-  /** The latest period it reported, by period order; null when none. */
+  /** The latest period it reported, in quarters (`inQuarters`); null when none. */
   last: number | null;
   /** How many periods it reported. */
   count: number;
@@ -596,7 +638,7 @@ export interface Recency {
   fromResults: boolean;
 }
 
-export function recencyOf(group: KpiGroup, granularity: Granularity): Recency {
+export function recencyOf(group: KpiGroup): Recency {
   const results = new Set<number>();
   const guidance = new Set<number>();
   for (const view of group.views) {
@@ -604,7 +646,7 @@ export function recencyOf(group: KpiGroup, granularity: Granularity): Recency {
       for (const layer of LAYERS) {
         const orders = isGuidanceLayer(layer) ? guidance : results;
         for (const value of series.layers[layer].values()) {
-          orders.add(periodOf(value, granularity).order);
+          orders.add(periodOf(value, group.granularity).order);
         }
       }
     }
@@ -612,7 +654,11 @@ export function recencyOf(group: KpiGroup, granularity: Granularity): Recency {
   const orders = results.size ? results : guidance;
   let last: number | null = null;
   for (const order of orders) if (last === null || order > last) last = order;
-  return { last, count: orders.size, fromResults: results.size > 0 };
+  return {
+    last: last === null ? null : inQuarters(last, group.granularity),
+    count: orders.size,
+    fromResults: results.size > 0,
+  };
 }
 
 /** The latest period any KPI reported a result for. */
@@ -636,13 +682,76 @@ export function byRecency(a: Recency, b: Recency): number {
 export const STALE_YEARS = 3;
 
 /** True when a KPI reported nothing in the last three years of the company's. */
-export function isStale(
-  recency: Recency,
-  latest: number | null,
-  granularity: Granularity
-): boolean {
+export function isStale(recency: Recency, latest: number | null): boolean {
   if (latest === null) return false;
   if (recency.last === null) return true;
-  const perYear = granularity === "quarterly" ? 4 : 1;
-  return recency.last <= latest - STALE_YEARS * perYear;
+  return recency.last <= latest - STALE_YEARS * 4;
+}
+
+/** The latest period a view has a result for, by period order. */
+export function lastResultOrder(view: KpiView): number | null {
+  let last: number | null = null;
+  for (const series of view.series) {
+    for (const order of series.layers.result.keys()) {
+      if (last === null || order > last) last = order;
+    }
+  }
+  return last;
+}
+
+/** The latest period any of these groups has a result for, by period order. */
+export function latestResultOrder(groups: Iterable<KpiGroup>): number | null {
+  let latest: number | null = null;
+  for (const group of groups) {
+    for (const view of group.views) {
+      const last = lastResultOrder(view);
+      if (last !== null && (latest === null || last > latest)) latest = last;
+    }
+  }
+  return latest;
+}
+
+/**
+ * The periods after a view's last result up to the company's latest one,
+ * with no figure: where the KPI stopped being reported while the company
+ * went on. A half-yearly KPI steps by halves, the others by period.
+ */
+export function periodsAfter(
+  last: number,
+  latest: number,
+  granularity: Granularity,
+  halfYearly: boolean,
+  calendar: FiscalCalendar | null
+): Period[] {
+  const periods: Period[] = [];
+  for (let order = last + 1; order <= latest; order++) {
+    if (granularity === "yearly") {
+      periods.push({
+        order,
+        label: fiscalLabel(order),
+        end: calendarEnd(calendar, order),
+        fiscalYear: order,
+      });
+      continue;
+    }
+    const year = Math.floor(order / 4);
+    const quarter = order - year * 4 + 1;
+    if (halfYearly) {
+      if (quarter % 2) continue;
+      periods.push({
+        order,
+        label: fiscalLabel(year, null, quarter / 2),
+        end: calendarEnd(calendar, year, null, quarter / 2),
+        fiscalYear: year,
+      });
+      continue;
+    }
+    periods.push({
+      order,
+      label: fiscalLabel(year, quarter),
+      end: calendarEnd(calendar, year, quarter),
+      fiscalYear: year,
+    });
+  }
+  return periods;
 }

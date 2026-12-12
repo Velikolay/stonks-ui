@@ -29,6 +29,23 @@ interface KpiChartProps {
   onSelect: (order: number) => void;
   /** Where the share count changed, by period order, on a per-share chart. */
   splits?: SplitMark[];
+  /** The periods after the KPI's last result, up to the company's latest. */
+  gap?: GapMark | null;
+}
+
+/**
+ * The periods a KPI was not reported in while the company went on reporting:
+ * from the first to the last such period's category, shaded and labelled.
+ */
+export interface GapMark {
+  from: string;
+  to: string;
+  label: string;
+  /** How many periods it spans; a narrow band is not labelled. */
+  periods: number;
+  /** The last period reported, and the company's latest. */
+  last: string;
+  latest: string;
 }
 
 /** A stock split drawn at the first period on the new share count. */
@@ -102,6 +119,7 @@ export function KpiChart({
   selectedOrder,
   onSelect,
   splits = [],
+  gap = null,
 }: KpiChartProps) {
   // The click handler is attached once; it reads the current periods here.
   const live = useRef({ periods, onSelect });
@@ -139,6 +157,39 @@ export function KpiChart({
       ];
     });
     const gapLines = isBars ? splitLines : [];
+    // The periods not reported: a hatched band with its label, so a chart
+    // that stops early reads as stopped, not as the latest period.
+    const gapArea = gap
+      ? [
+          [
+            {
+              xAxis: gap.from,
+              name: gap.label,
+              itemStyle: {
+                color: "rgba(128,128,128,0.06)",
+                borderColor: theme.textSecondary,
+                borderWidth: 1,
+                borderType: "dashed" as const,
+                decal: {
+                  symbol: "rect",
+                  rotation: -Math.PI / 4,
+                  dashArrayX: [1, 0],
+                  dashArrayY: [2, 6],
+                  color: "rgba(128,128,128,0.18)",
+                },
+              },
+              label: {
+                show: gap.periods >= 3,
+                position: "insideTop" as const,
+                color: theme.textSecondary,
+                fontSize: 10,
+                overflow: "break" as const,
+              },
+            },
+            { xAxis: gap.to },
+          ],
+        ]
+      : [];
     // The selected period: a band behind its bar, or a hairline through
     // its point. A line drawn over a bar would split the bar in two.
     const marker = (index: number) => {
@@ -158,14 +209,20 @@ export function KpiChart({
             ]
           : [];
       const lines = [...selectedLine, ...(isBars ? [] : splitLines)];
-      return {
+      const areas = [
+        ...gapArea,
         ...(selectedLabel && isBars
+          ? [[{ xAxis: selectedLabel }, { xAxis: selectedLabel }]]
+          : []),
+      ];
+      return {
+        ...(areas.length
           ? {
               markArea: {
                 silent: true,
                 animation: false,
                 itemStyle: { color: "rgba(128,128,128,0.14)" },
-                data: [[{ xAxis: selectedLabel }, { xAxis: selectedLabel }]],
+                data: areas,
               },
             }
           : {}),
@@ -457,6 +514,9 @@ export function KpiChart({
             })
             .filter(Boolean)
             .join("");
+          if (!rows) {
+            return `<div style="color:${theme.textSecondary}">${escapeHtml(periodLabel(period.label, period.end))}</div><div style="margin-top:2px">Not reported</div>`;
+          }
           return `<div style="color:${theme.textSecondary}">${escapeHtml(periodLabel(period.label, period.end))}</div>${rows}<div style="color:${theme.textSecondary};margin-top:4px;font-size:11px">Click for the source</div>`;
         },
       },
@@ -480,7 +540,7 @@ export function KpiChart({
         : chartSeries,
       ...(visualMaps.length ? { visualMap: visualMaps } : {}),
     } as EChartsOption;
-  }, [form, periods, series, layers, unit, theme, selectedOrder, splits]);
+  }, [form, periods, series, layers, unit, theme, selectedOrder, splits, gap]);
 
   return (
     <ReactECharts
