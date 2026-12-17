@@ -753,7 +753,8 @@ export function KpiCard({
           <LayerLegend layers={layers} single={single} theme={theme} />
         )}
 
-        {view.series.length > 1 && (
+        {/* A split names its series even when it holds one. */}
+        {(view.series.length > 1 || view.id !== "total") && (
           <ul
             className={cn("flex flex-wrap gap-x-4 gap-y-1 text-xs", SECONDARY)}
           >
