@@ -17,7 +17,7 @@ import { SplitsService, StockSplit } from "@/lib/services/splits";
 import { KpiCard } from "./kpi-card";
 import {
   byRecency,
-  groupKpis,
+  groupTimelines,
   isStale,
   KpiGroup,
   latestFiscalYear,
@@ -276,10 +276,8 @@ export function KpisPage({ ticker }: KpisPageProps) {
   const timelines = useMemo<ByTimeline<KpiGroup[]> | null>(() => {
     if (!series) return null;
     const extras = { guidance, proposals, accepted };
-    return {
-      quarterly: groupKpis(series.quarterly, "quarterly", extras),
-      yearly: groupKpis(series.yearly, "yearly", extras),
-    };
+    // One call for both, so a member keeps its color on either timeline.
+    return groupTimelines(series, extras);
   }, [series, guidance, proposals, accepted]);
   const allSeries = useMemo(
     () => (series ? [...series.quarterly, ...series.yearly] : []),
