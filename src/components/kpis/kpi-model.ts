@@ -439,11 +439,81 @@ function describe(
   };
 }
 
+/** The layers shown without review, which a member's color slot rests on. */
+const PUBLISHED_LAYERS: Layer[] = ["result", "guidance"];
+
+/**
+ * The color slot of each member of a cut. Two members whose spans of
+ * periods overlap never share a slot, so the cap of eight is on members
+ * reported at once, not on every member a cut ever had: Microsoft's
+ * revenue has had 19 segments since fiscal 2003, at most seven at a time,
+ * and keeping the first eight by name kept eight that mostly stopped years
+ * ago. Members with results take slots first, the latest to report first,
+ * so where more than eight overlap (Alphabet's ten revenue lines of 2019
+ * and 2020) the ones left out are those that stopped. Each takes the free
+ * slot whose members are furthest from its own years, so a member that
+ * replaces another in a reorganisation does not take its color. A span is
+ * the member's results and guidance, or its proposals where it has
+ * neither, so review mode moves no published member's color. The slots
+ * depend on the members alone, so a member keeps its color whatever range
+ * is shown.
+ */
+function memberSlots(
+  members: [string, Record<Layer, Map<number, PointValue>>][]
+): Map<string, number> {
+  const spans = members.map(([member, layers]) => {
+    const published = PUBLISHED_LAYERS.flatMap(l => [...layers[l].keys()]);
+    const orders = published.length
+      ? published
+      : LAYERS.flatMap(l => [...layers[l].keys()]);
+    return {
+      member,
+      rank: layers.result.size ? 0 : published.length ? 1 : 2,
+      first: Math.min(...orders),
+      last: Math.max(...orders),
+    };
+  });
+  spans.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      b.last - a.last ||
+      a.first - b.first ||
+      a.member.localeCompare(b.member)
+  );
+  const taken: { first: number; last: number }[][] = Array.from(
+    { length: MAX_SERIES },
+    () => []
+  );
+  const slots = new Map<string, number>();
+  for (const span of spans) {
+    let best: number | null = null;
+    let bestGap = -1;
+    for (let slot = 0; slot < MAX_SERIES; slot++) {
+      // The periods between this member and the slot's nearest one; an
+      // unused slot is furthest of all.
+      const gap = Math.min(
+        Infinity,
+        ...taken[slot].map(u =>
+          Math.max(span.first - u.last, u.first - span.last)
+        )
+      );
+      if (gap > 0 && gap > bestGap) {
+        best = slot;
+        bestGap = gap;
+      }
+    }
+    if (best === null) continue;
+    taken[best].push(span);
+    slots.set(span.member, best);
+  }
+  return slots;
+}
+
 /**
  * One group per KPI: its total first, then one view per axis it is cut on.
- * Members are ordered by name, so a member keeps its color whatever the
- * range shown and whichever members report in it. Guidance and proposals
- * join the series of their cut, so a KPI with nothing else still has a card.
+ * Members are listed by name, each on its own color slot (`memberSlots`).
+ * Guidance and proposals join the series of their cut, so a KPI with
+ * nothing else still has a card.
  */
 export function groupKpis(
   all: KpiSeries[],
@@ -511,24 +581,24 @@ export function groupKpis(
           string,
           Record<Layer, Map<number, PointValue>>
         >),
-      ]
-        .filter(([member]) => member)
-        // Members with results take the slots first, in name order, as they
-        // do without review: a member only guidance or a proposal names
-        // never moves a result member's colour or pushes it past the cap.
+      ].filter(([member]) => member);
+      const slots = memberSlots(members);
+      const series = members
+        .filter(([member]) => slots.has(member))
+        // Results first, in name order: a member only guidance or a
+        // proposal names never comes before one with results.
         .sort(
           (a, b) =>
             Number(b[1].result.size > 0) - Number(a[1].result.size > 0) ||
             a[0].localeCompare(b[0])
-        )
-        .slice(0, MAX_SERIES);
-      if (!members.length) continue;
+        );
+      if (!series.length) continue;
       views.push({
         id: axis,
         name: AXIS_NAMES[axis] ?? `By ${axis.toLowerCase()}`,
-        series: members.map(([member, layers], slot) => ({
+        series: series.map(([member, layers]) => ({
           name: member,
-          slot,
+          slot: slots.get(member) as number,
           values: layers.result,
           layers,
           issues: issuesOf(kpi, axis, member),

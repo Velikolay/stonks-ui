@@ -495,12 +495,18 @@ export function KpiCard({
       ? formatChange(headline.value, before.value, group.unit)
       : null;
 
-  const single = view.series.length === 1;
+  // Only members with a figure in the periods shown are drawn, listed and
+  // tabulated: a cut's members over its whole history can be many more than
+  // its colors, and members a decade apart may share one.
+  const drawn = view.series.filter(s =>
+    layers.some(layer => periods.some(p => s.layers[layer].has(p.order)))
+  );
+  const single = drawn.length === 1;
   const columns = layers.flatMap(layer =>
-    view.series.filter(s => s.layers[layer].size).map(s => ({ s, layer }))
+    drawn.filter(s => s.layers[layer].size).map(s => ({ s, layer }))
   );
   const sources = layers.flatMap(layer =>
-    view.series
+    drawn
       .filter(s => s.layers[layer].has(selected.order))
       .map(s => ({
         s,
@@ -754,11 +760,11 @@ export function KpiCard({
         )}
 
         {/* A split names its series even when it holds one. */}
-        {(view.series.length > 1 || view.id !== "total") && (
+        {(drawn.length > 1 || view.id !== "total") && (
           <ul
             className={cn("flex flex-wrap gap-x-4 gap-y-1 text-xs", SECONDARY)}
           >
-            {view.series.map(s => (
+            {drawn.map(s => (
               <li key={s.name} className="inline-flex items-center gap-1.5">
                 <span
                   className={cn(
@@ -768,7 +774,7 @@ export function KpiCard({
                       : "h-2.5 w-2.5 rounded-[2px]"
                   )}
                   style={{
-                    background: theme.series[s.slot % theme.series.length],
+                    background: layerColor(theme, "result", s.slot, single),
                   }}
                   aria-hidden
                 />
@@ -840,7 +846,7 @@ export function KpiCard({
           <KpiChart
             form={form}
             periods={periods}
-            series={view.series}
+            series={drawn}
             layers={layers}
             unit={group.unit}
             theme={theme}
