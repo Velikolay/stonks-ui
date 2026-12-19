@@ -99,6 +99,7 @@ export const KPI_ISSUE_TYPES: Array<{ value: IssueType; label: string }> = [
 /** Why a fact is rejected, in the names the extraction evaluation uses. */
 export const REJECT_REASONS: Array<{ value: string; label: string }> = [
   { value: "part", label: "A part (a segment's figure)" },
+  { value: "member", label: "Another member's figure (a reused name)" },
   { value: "other basis", label: "The other basis (GAAP / non-GAAP)" },
   { value: "period", label: "Wrong period" },
   { value: "second value", label: "A second value in the sentence" },
