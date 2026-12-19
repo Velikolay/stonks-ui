@@ -442,37 +442,69 @@ function describe(
 /** The layers shown without review, which a member's color slot rests on. */
 const PUBLISHED_LAYERS: Layer[] = ["result", "guidance"];
 
+/** A member's figures by layer, keyed by period order. */
+type MemberLayers = Record<Layer, Map<number, PointValue>>;
+
+/** kpi -> axis -> member -> layers, for one timeline. */
+type KpiTree = Map<string, Map<string, Map<string, MemberLayers>>>;
+
+/** A member of a cut on every timeline: its periods and the years they span. */
+interface MemberSpan {
+  member: string;
+  /** 0 with results, 1 with guidance only, 2 with proposals only. */
+  rank: number;
+  /** `timeline:order` of each period it has a figure in. */
+  periods: Set<string>;
+  first: number;
+  last: number;
+}
+
+/** A member's figures on one timeline, by the timeline's index. */
+type OnTimeline = { timeline: number; layers: MemberLayers };
+
+function spanOf(member: string, timelines: OnTimeline[]): MemberSpan {
+  const figures = (layers: Layer[]) =>
+    timelines.flatMap(({ timeline, layers: t }) =>
+      layers.flatMap(layer =>
+        [...t[layer]].map(([order, value]) => ({
+          period: `${timeline}:${order}`,
+          year: value.fiscal_year,
+        }))
+      )
+    );
+  const published = figures(PUBLISHED_LAYERS);
+  const shown = published.length ? published : figures(LAYERS);
+  const years = shown.map(f => f.year);
+  return {
+    member,
+    rank: timelines.some(t => t.layers.result.size)
+      ? 0
+      : published.length
+        ? 1
+        : 2,
+    periods: new Set(shown.map(f => f.period)),
+    first: Math.min(...years),
+    last: Math.max(...years),
+  };
+}
+
 /**
- * The color slot of each member of a cut. Two members whose spans of
- * periods overlap never share a slot, so the cap of eight is on members
- * reported at once, not on every member a cut ever had: Microsoft's
- * revenue has had 19 segments since fiscal 2003, at most seven at a time,
- * and keeping the first eight by name kept eight that mostly stopped years
- * ago. Members with results take slots first, the latest to report first,
- * so where more than eight overlap (Alphabet's ten revenue lines of 2019
- * and 2020) the ones left out are those that stopped. Each takes the free
- * slot whose members are furthest from its own years, so a member that
- * replaces another in a reorganisation does not take its color. A span is
- * the member's results and guidance, or its proposals where it has
- * neither, so review mode moves no published member's color. The slots
- * depend on the members alone, so a member keeps its color whatever range
- * is shown.
+ * The color slot of each member of a cut. Two members with a figure in the
+ * same period never share a slot, so the cap of eight is on members
+ * reported at once, not on every member a cut ever had: Microsoft's revenue has had
+ * 19 segments since fiscal 2003, at most seven at a time, and keeping the
+ * first eight by name kept eight that mostly stopped years ago. Members
+ * with results take slots first, the latest to report first, so where more
+ * than eight overlap (Alphabet's ten revenue lines of 2019 and 2020) the
+ * ones left out are those that stopped. Each takes the free slot whose
+ * members are furthest from its own years, so a member that replaces
+ * another in a reorganisation does not take its color. A member's periods
+ * are its results and guidance, or its proposals where it has neither, so
+ * review mode moves no published member's color. They are its periods on
+ * every timeline, so a member keeps its color on the quarterly and the
+ * yearly timeline and whatever range is shown.
  */
-function memberSlots(
-  members: [string, Record<Layer, Map<number, PointValue>>][]
-): Map<string, number> {
-  const spans = members.map(([member, layers]) => {
-    const published = PUBLISHED_LAYERS.flatMap(l => [...layers[l].keys()]);
-    const orders = published.length
-      ? published
-      : LAYERS.flatMap(l => [...layers[l].keys()]);
-    return {
-      member,
-      rank: layers.result.size ? 0 : published.length ? 1 : 2,
-      first: Math.min(...orders),
-      last: Math.max(...orders),
-    };
-  });
+function memberSlots(spans: MemberSpan[]): Map<string, number> {
   spans.sort(
     (a, b) =>
       a.rank - b.rank ||
@@ -480,24 +512,23 @@ function memberSlots(
       a.first - b.first ||
       a.member.localeCompare(b.member)
   );
-  const taken: { first: number; last: number }[][] = Array.from(
-    { length: MAX_SERIES },
-    () => []
-  );
+  const taken: MemberSpan[][] = Array.from({ length: MAX_SERIES }, () => []);
   const slots = new Map<string, number>();
   for (const span of spans) {
     let best: number | null = null;
-    let bestGap = -1;
+    let bestGap = -Infinity;
     for (let slot = 0; slot < MAX_SERIES; slot++) {
-      // The periods between this member and the slot's nearest one; an
-      // unused slot is furthest of all.
+      const users = taken[slot];
+      if (users.some(u => [...span.periods].some(p => u.periods.has(p)))) {
+        continue;
+      }
+      // The years between this member and the slot's nearest one, below
+      // zero where their years interleave; an unused slot is furthest.
       const gap = Math.min(
         Infinity,
-        ...taken[slot].map(u =>
-          Math.max(span.first - u.last, u.first - span.last)
-        )
+        ...users.map(u => Math.max(span.first - u.last, u.first - span.last))
       );
-      if (gap > 0 && gap > bestGap) {
+      if (gap > bestGap) {
         best = slot;
         bestGap = gap;
       }
@@ -509,25 +540,80 @@ function memberSlots(
   return slots;
 }
 
+/** Each cut's member slots, `kpi|axis` -> member -> slot, from every timeline. */
+function cutSlots(trees: KpiTree[]): Map<string, Map<string, number>> {
+  const cuts = new Map<string, Map<string, OnTimeline[]>>();
+  for (const [timeline, tree] of trees.entries()) {
+    for (const [kpi, axes] of tree) {
+      for (const [axis, members] of axes) {
+        if (!axis) continue;
+        const key = `${kpi}|${axis}`;
+        const cut = cuts.get(key) ?? new Map<string, OnTimeline[]>();
+        cuts.set(key, cut);
+        for (const [member, layers] of members) {
+          if (!member) continue;
+          cut.set(member, [...(cut.get(member) ?? []), { timeline, layers }]);
+        }
+      }
+    }
+  }
+  return new Map(
+    [...cuts].map(([key, cut]) => [
+      key,
+      memberSlots([...cut].map(([member, t]) => spanOf(member, t))),
+    ])
+  );
+}
+
+/**
+ * One group per KPI on each timeline (`groupKpis`), with each member of a
+ * cut on the same color slot on both.
+ */
+export function groupTimelines(
+  all: Record<Granularity, KpiSeries[]>,
+  extras: KpiExtras = {}
+): Record<Granularity, KpiGroup[]> {
+  const placed = {
+    quarterly: placeTree(all.quarterly, "quarterly", extras),
+    yearly: placeTree(all.yearly, "yearly", extras),
+  };
+  const slots = cutSlots([placed.quarterly.tree, placed.yearly.tree]);
+  return {
+    quarterly: groupPlaced(
+      all.quarterly,
+      "quarterly",
+      extras,
+      placed.quarterly,
+      slots
+    ),
+    yearly: groupPlaced(all.yearly, "yearly", extras, placed.yearly, slots),
+  };
+}
+
 /**
  * One group per KPI: its total first, then one view per axis it is cut on.
  * Members are listed by name, each on its own color slot (`memberSlots`).
  * Guidance and proposals join the series of their cut, so a KPI with
- * nothing else still has a card.
+ * nothing else still has a card. The slots come from this timeline alone;
+ * `groupTimelines` shares them between the two.
  */
 export function groupKpis(
   all: KpiSeries[],
   granularity: Granularity,
   extras: KpiExtras = {}
 ): KpiGroup[] {
-  // kpi -> axis -> member -> layers
-  const tree = new Map<
-    string,
-    Map<string, Map<string, Record<Layer, Map<number, PointValue>>>>
-  >();
+  const placed = placeTree(all, granularity, extras);
+  return groupPlaced(all, granularity, extras, placed, cutSlots([placed.tree]));
+}
+
+/** A timeline's figures as a tree, and each guided period's issues. */
+function placeTree(
+  all: KpiSeries[],
+  granularity: Granularity,
+  extras: KpiExtras
+): { tree: KpiTree; issues: Map<string, Map<number, PointValue[]>> } {
+  const tree: KpiTree = new Map();
   const issues = new Map<string, Map<number, PointValue[]>>();
-  const issuesOf = (kpi: string, axis: string, member: string) =>
-    issues.get(`${kpi}|${axis}|${member}`) ?? new Map();
   for (const p of placeAll(all, granularity, extras)) {
     const axes = tree.get(p.kpi) ?? new Map();
     tree.set(p.kpi, axes);
@@ -552,7 +638,18 @@ export function groupKpis(
       );
     }
   }
+  return { tree, issues };
+}
 
+function groupPlaced(
+  all: KpiSeries[],
+  granularity: Granularity,
+  extras: KpiExtras,
+  { tree, issues }: ReturnType<typeof placeTree>,
+  slotsByCut: Map<string, Map<string, number>>
+): KpiGroup[] {
+  const issuesOf = (kpi: string, axis: string, member: string) =>
+    issues.get(`${kpi}|${axis}|${member}`) ?? new Map();
   const halves = quarterYearsOf(all);
   const groups: KpiGroup[] = [];
   for (const [kpi, axes] of tree) {
@@ -576,13 +673,10 @@ export function groupKpis(
     }
     const named = [...axes.keys()].filter(Boolean).sort();
     for (const axis of named) {
-      const members = [
-        ...(axes.get(axis) as Map<
-          string,
-          Record<Layer, Map<number, PointValue>>
-        >),
-      ].filter(([member]) => member);
-      const slots = memberSlots(members);
+      const members = [...(axes.get(axis) as Map<string, MemberLayers>)].filter(
+        ([member]) => member
+      );
+      const slots = slotsByCut.get(`${kpi}|${axis}`) ?? new Map();
       const series = members
         .filter(([member]) => slots.has(member))
         // Results first, in name order: a member only guidance or a
