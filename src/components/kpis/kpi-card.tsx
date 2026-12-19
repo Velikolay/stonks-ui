@@ -370,15 +370,22 @@ export function KpiCard({
   const view = offered.find(v => v.id === viewId) ?? offered[0];
   const form = chartForm(group.aggregation, view);
   // Results and guidance share a chart; where both exist either can be
-  // shown alone.
+  // shown alone. A cut shows one of them at a time, results unless the
+  // reader picks guidance: each member's guidance beside every member's
+  // results is too much for one chart. The total offers both together.
   const available = layersOf(view).filter(layer => inRange(view, [layer]));
   const both =
     available.some(isGuidanceLayer) && available.some(l => !isGuidanceLayer(l));
+  const isCut = view.id !== "total";
+  const options: Shown[] = isCut
+    ? ["results", "guidance"]
+    : ["both", "results", "guidance"];
+  const showing: Shown = isCut && shown === "both" ? "results" : shown;
   const layers = available.filter(
     layer =>
       !both ||
-      shown === "both" ||
-      (shown === "guidance") === isGuidanceLayer(layer)
+      showing === "both" ||
+      (showing === "guidance") === isGuidanceLayer(layer)
   );
   const latestHere = latestByTimeline?.[granularity] ?? null;
   // `layers` is rebuilt every render; its names are what matter.
@@ -593,11 +600,22 @@ export function KpiCard({
           : undefined,
       };
     }
-    if (fact.kind === "guidance" ? shown === "results" : shown === "guidance") {
+    if (
+      fact.kind === "guidance" ? showing === "results" : showing === "guidance"
+    ) {
+      // A cut has no "both": it shows the fact's own kind instead.
+      const next: Shown = !isCut
+        ? "both"
+        : fact.kind === "guidance"
+          ? "guidance"
+          : "results";
       return {
         onChart: false,
         reason: fact.kind === "guidance" ? "guidance hidden" : "results hidden",
-        action: { label: "Show both", run: () => setShown("both") },
+        action: {
+          label: next === "both" ? "Show both" : `Show ${next}`,
+          run: () => setShown(next),
+        },
       };
     }
     if (fromFiscalYear !== null && fact.fiscal_year < fromFiscalYear) {
@@ -732,15 +750,15 @@ export function KpiCard({
             role="group"
             aria-label={`${group.label} results or guidance`}
           >
-            {(["both", "results", "guidance"] as Shown[]).map(option => (
+            {options.map(option => (
               <button
                 key={option}
                 type="button"
                 onClick={() => setShown(option)}
-                aria-pressed={option === shown}
+                aria-pressed={option === showing}
                 className={cn(
                   "rounded px-2 py-0.5 text-xs",
-                  option === shown
+                  option === showing
                     ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
                     : SECONDARY
                 )}
