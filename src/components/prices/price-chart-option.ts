@@ -73,7 +73,8 @@ const KIND_SYMBOLS: Record<PriceEventKind, string> = {
 };
 
 interface TooltipParam {
-  dataIndex: number;
+  /** The category, a bar's date, whichever pane is hovered. */
+  axisValue?: string | number;
 }
 
 export function priceChartOption({
@@ -86,6 +87,7 @@ export function priceChartOption({
 }: PriceChartInput): PriceChart {
   const { bars, currency } = series;
   const dates = bars.map(b => b.date);
+  const barIndex = new Map(dates.map((date, index) => [date, index]));
   const placed = eventsByBar(bars, events, series.start, kinds);
   // As traded, the bar of a split moves by the split: it gets no change.
   const splitBars = new Set(
@@ -271,6 +273,14 @@ export function priceChartOption({
         type: log ? "log" : "value",
         gridIndex: 0,
         scale: true,
+        // A log axis otherwise rounds out to whole powers of ten: a year
+        // between 165 and 260 would sit in a fifth of a 100-1,000 pane.
+        ...(log
+          ? {
+              min: (extent: { min: number }) => extent.min,
+              max: (extent: { max: number }) => extent.max,
+            }
+          : {}),
         splitNumber: 4,
         axisLabel: {
           color: theme.textSecondary,
@@ -319,7 +329,9 @@ export function priceChartOption({
       axisPointer: { type: "line" },
       formatter: (raw: unknown) => {
         const params = (Array.isArray(raw) ? raw : [raw]) as TooltipParam[];
-        const index = params[0]?.dataIndex;
+        // By the hovered date, not a param's dataIndex: over the lane the
+        // first param is a marker's, whose index counts markers, not bars.
+        const index = barIndex.get(String(params[0]?.axisValue ?? ""));
         const bar = index === undefined ? undefined : bars[index];
         if (index === undefined || !bar) return "";
         const before =
