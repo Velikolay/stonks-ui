@@ -334,7 +334,9 @@ export function formatPriceAxis(
   value: number,
   currency: string | null
 ): string {
-  if (Math.abs(value) >= 1000) {
+  // Compact only past where an axis step is thousands: "$1K" from 1,000
+  // gave 1,000, 1,020 and 1,040 one label (Costco's month).
+  if (Math.abs(value) >= 100_000) {
     return formatCompact(value, currency);
   }
   // An axis step needs no trailing zeros: "$100", "$12.5", "$0.01".
@@ -396,19 +398,24 @@ export function formatPercent(percent: number): string {
 }
 
 /**
- * Whether a split falls inside the window, after its first bar: as traded,
- * the change across it is the split's, not the market's.
+ * Whether a split falls inside the change over the window: as traded, the
+ * change across it is the split's, not the market's. The change runs from
+ * the close before the window, so a split on its first day counts; from a
+ * listing's first day on, it runs from that day's open, so only a later one
+ * does. A bar's date is its last day, so the window's start is the bound, not
+ * the first bar's date: a weekly or monthly first bar can hold the split.
  */
 export function splitInside(
   series: PriceSeries,
   events: PriceEvent[]
 ): boolean {
-  const first = series.bars[0]?.date;
-  return (
-    first !== undefined &&
-    events.some(
-      e => e.kind === "split" && e.date > first && e.date <= series.end
-    )
+  if (!series.bars.length) return false;
+  const fromBefore = series.previous_close !== null;
+  return events.some(
+    e =>
+      e.kind === "split" &&
+      (fromBefore ? e.date >= series.start : e.date > series.start) &&
+      e.date <= series.end
   );
 }
 

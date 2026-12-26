@@ -35,6 +35,24 @@ export function PriceChart({
   // The click handler is attached once; it reads the current markers here.
   const placed = useRef(chart.placed);
   placed.current = chart.placed;
+  // One object for the chart's life: echarts-for-react disposes and builds
+  // the chart again whenever `onEvents` is not the same as before.
+  const onEvents = useMemo(
+    () => ({
+      click: (params: {
+        seriesName?: string;
+        data?: { value?: number[]; kind?: PriceEventKind };
+      }) => {
+        if (params.seriesName !== "Events" || !params.data?.value) return;
+        const [index] = params.data.value;
+        const url = placed.current[index]?.find(
+          e => e.kind === params.data?.kind && e.url
+        )?.url;
+        if (url) window.open(url, "_blank", "noopener,noreferrer");
+      },
+    }),
+    []
+  );
 
   return (
     <ReactECharts
@@ -42,19 +60,7 @@ export function PriceChart({
       notMerge
       style={{ height: chart.height, width: "100%" }}
       opts={{ renderer: "canvas" }}
-      onEvents={{
-        click: (params: {
-          seriesName?: string;
-          data?: { value?: number[]; kind?: PriceEventKind };
-        }) => {
-          if (params.seriesName !== "Events" || !params.data?.value) return;
-          const [index] = params.data.value;
-          const url = placed.current[index]?.find(
-            e => e.kind === params.data?.kind && e.url
-          )?.url;
-          if (url) window.open(url, "_blank", "noopener,noreferrer");
-        },
-      }}
+      onEvents={onEvents}
     />
   );
 }
