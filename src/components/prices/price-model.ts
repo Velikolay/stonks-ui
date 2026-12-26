@@ -334,7 +334,9 @@ export function formatPriceAxis(
   value: number,
   currency: string | null
 ): string {
-  if (Math.abs(value) >= 1000) {
+  // Compact only past where an axis step is thousands: "$1K" from 1,000
+  // gave 1,000, 1,020 and 1,040 one label (Costco's month).
+  if (Math.abs(value) >= 100_000) {
     return formatCompact(value, currency);
   }
   // An axis step needs no trailing zeros: "$100", "$12.5", "$0.01".
