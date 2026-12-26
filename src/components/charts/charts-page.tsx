@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { CompanyNav } from "@/components/company-nav";
 import { FinancialChart } from "./financial-chart";
 import {
   FinancialData,
@@ -26,6 +27,13 @@ import {
   FinancialMetric,
 } from "@/lib/services/financial-data";
 import { STATEMENT_TYPES } from "@/lib/services/protocol";
+import { PricesService } from "@/lib/services/prices";
+import {
+  priceLineInUrl,
+  pricesByKey,
+  withPriceLine,
+  type KeyedPriceLine,
+} from "@/components/prices/price-model";
 import { isForeignUnit } from "@/lib/format-financial-amount";
 
 interface ChartsPageProps {
@@ -53,6 +61,16 @@ const writeUsdParam = (inUsd: boolean) => {
   );
 };
 
+/** The share price line's switch, kept in the URL as on the KPI page. */
+const writeShowPrice = (show: boolean) => {
+  const query = withPriceLine(window.location.search, show);
+  window.history.replaceState(
+    window.history.state,
+    "",
+    query ? `${window.location.pathname}?${query}` : window.location.pathname
+  );
+};
+
 export function ChartsPage({ ticker }: ChartsPageProps) {
   const searchParams = useSearchParams();
   const [allMetrics, setAllMetrics] = useState<FinancialMetric[]>([]);
@@ -74,6 +92,10 @@ export function ChartsPage({ ticker }: ChartsPageProps) {
   );
   const [selectedSeries, setSelectedSeries] = useState<string[]>([]);
   const [showGrowthLine, setShowGrowthLine] = useState<boolean>(false);
+  const [showPriceLine, setShowPriceLine] = useState(() =>
+    priceLineInUrl(searchParams.toString())
+  );
+  const [prices, setPrices] = useState<KeyedPriceLine | null>(null);
   const [foreignIssuer, setForeignIssuer] = useState(false);
   const [displayInUsd, setDisplayInUsd] = useState(
     () => searchParams.get("currency") === "usd"
@@ -127,6 +149,27 @@ export function ChartsPage({ ticker }: ChartsPageProps) {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [displayInUsd]);
+
+  // The share price per fiscal period, for the chart's price line. A
+  // company with no prices stored gets no "Share price" button.
+  useEffect(() => {
+    let cancelled = false;
+    setPrices(null);
+    PricesService.getPeriods(ticker, granularity)
+      .then(response => {
+        if (cancelled) return;
+        setPrices({
+          values: pricesByKey(response.periods),
+          currency: response.currency,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setPrices(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ticker, granularity]);
 
   // Fetch available metrics when component mounts or ticker changes
   useEffect(() => {
@@ -267,13 +310,16 @@ export function ChartsPage({ ticker }: ChartsPageProps) {
     <div className="container mx-auto px-4 py-8">
       <div className="max-w-6xl mx-auto">
         {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-100 mb-2">
-            {ticker} Charts
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400">
-            Financial charts and performance data
-          </p>
+        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-100 mb-2">
+              {ticker} Charts
+            </h1>
+            <p className="text-slate-600 dark:text-slate-400">
+              Financial charts and performance data
+            </p>
+          </div>
+          <CompanyNav ticker={ticker} current="charts" />
         </div>
 
         {/* Controls */}
@@ -399,6 +445,12 @@ export function ChartsPage({ ticker }: ChartsPageProps) {
                 onSeriesChange={setSelectedSeries}
                 showGrowthLine={showGrowthLine}
                 onGrowthLineToggle={setShowGrowthLine}
+                price={prices}
+                showPriceLine={showPriceLine}
+                onPriceLineToggle={show => {
+                  setShowPriceLine(show);
+                  writeShowPrice(show);
+                }}
                 title={
                   selectedMetric
                     ? selectedDimension

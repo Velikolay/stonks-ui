@@ -18,6 +18,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import type { PeriodPrice } from "@/lib/services/prices";
+import {
+  dayLabel,
+  formatPrice,
+  formatPriceAxis,
+  priceKey,
+  type KeyedPriceLine,
+} from "@/components/prices/price-model";
+import { useChartTheme } from "@/components/kpis/kpi-theme";
 import {
   DimensionStack,
   PeriodLeaf,
@@ -33,12 +42,21 @@ interface FinancialChartProps {
   onSeriesChange?: (selectedSeries: string[]) => void;
   showGrowthLine?: boolean;
   onGrowthLineToggle?: (show: boolean) => void;
+  /** The share price per fiscal period, drawn on its own axis when shown. */
+  price?: KeyedPriceLine | null;
+  showPriceLine?: boolean;
+  onPriceLineToggle?: (show: boolean) => void;
   title?: string;
   description?: string;
   availableDimensions?: string[];
   selectedDimension?: string | null;
   onDimensionChange?: (dimension: string | null) => void;
 }
+
+/** The price row's colour in the tooltip, which is light in both themes. */
+const PRICE_COLOR = "#475569";
+/** Room for the price axis's labels beside the growth axis's. */
+const PRICE_AXIS_OFFSET = 60;
 
 const GROUP_PALETTE = [
   "#3b82f6",
@@ -91,6 +109,9 @@ export function FinancialChart({
   onSeriesChange,
   showGrowthLine = false,
   onGrowthLineToggle,
+  price = null,
+  showPriceLine = false,
+  onPriceLineToggle,
   title,
   description,
   availableDimensions = [],
@@ -171,6 +192,30 @@ export function FinancialChart({
     data.granularity
   );
 
+  // Each period's close, by the fiscal year and quarter its points carry: a
+  // period's estimated end can differ from the filed one by days.
+  const quarterly = data.granularity === "quarterly";
+  const priceKeyByDate = new Map<string, string>();
+  for (const series of lineSeries) {
+    for (const point of series.data) {
+      if (point.fiscal_year == null || priceKeyByDate.has(point.date)) continue;
+      priceKeyByDate.set(
+        point.date,
+        priceKey(point.fiscal_year, quarterly ? point.fiscal_quarter : null)
+      );
+    }
+  }
+  const priceAt = (date: string): PeriodPrice | null => {
+    const key = priceKeyByDate.get(date);
+    return (key && price?.values.get(key)) || null;
+  };
+  const hasPrice = stack.dates.some(date => priceAt(date) !== null);
+  const drawPrice = showPriceLine && hasPrice;
+  const priceCurrency = price?.currency ?? null;
+  // The line and its axis follow the page's theme: the fixed slate of the
+  // tooltip is too dim on a dark chart.
+  const priceColor = useChartTheme().textSecondary;
+
   const isSingleSeries = displaySeries.length === 1;
   const frameColors: string[] = [];
   const frames = buildFrames(stack, legendGroups, isGroupActive, frameColors);
@@ -179,7 +224,7 @@ export function FinancialChart({
     color: displaySeries.map(series => series.color),
     grid: {
       left: 12,
-      right: 12,
+      right: 12 + (drawPrice && showGrowthLine ? PRICE_AXIS_OFFSET : 0),
       top: 16,
       bottom: 8,
       containLabel: true,
@@ -227,6 +272,9 @@ export function FinancialChart({
       {
         type: "value",
         position: "right",
+        // An axis for a hidden line is noise, and it would sit under the
+        // price axis.
+        show: showGrowthLine,
         axisLine: {
           lineStyle: {
             color: "#dc2626",
@@ -240,6 +288,30 @@ export function FinancialChart({
           fontSize: 12,
           fontWeight: "bold",
           formatter: (value: number) => `${value.toFixed(1)}%`,
+        },
+        splitLine: {
+          show: false,
+        },
+      },
+      {
+        type: "value",
+        position: "right",
+        show: drawPrice,
+        offset: showGrowthLine ? PRICE_AXIS_OFFSET : 0,
+        scale: true,
+        axisLine: {
+          show: true,
+          lineStyle: {
+            color: priceColor,
+          },
+        },
+        axisTick: {
+          show: false,
+        },
+        axisLabel: {
+          color: priceColor,
+          fontSize: 12,
+          formatter: (value: number) => formatPriceAxis(value, priceCurrency),
         },
         splitLine: {
           show: false,
@@ -271,6 +343,8 @@ export function FinancialChart({
           dimension: selectedDimension,
           formatValue,
           growth: growthForLabel(growthData, label, formatAxisDate),
+          price: drawPrice ? priceAt(date) : null,
+          priceCurrency,
           activeSelection,
           noteFor: (name, value) =>
             basisNote(shownPoint(name, date, value), formatValue),
@@ -433,8 +507,31 @@ export function FinancialChart({
         },
         silent: !showGrowthLine,
       },
+      ...(drawPrice
+        ? [
+            {
+              name: "Share price",
+              type: "line",
+              yAxisIndex: 2,
+              data: stack.dates.map(date => priceAt(date)?.close ?? null),
+              lineStyle: { color: priceColor, width: 2 },
+              itemStyle: { color: priceColor },
+              symbol: "circle",
+              symbolSize: 4,
+              showSymbol: stack.dates.length <= 40,
+              z: 3,
+              silent: true,
+            },
+          ]
+        : []),
     ],
   };
+
+  // Offered only where a period of the chart has a price.
+  const priceToggle: PriceToggle | null =
+    onPriceLineToggle && hasPrice
+      ? { shown: showPriceLine, onToggle: onPriceLineToggle, color: priceColor }
+      : null;
 
   const toggleSelection = (name: string) => {
     if (!onSeriesChange) return;
@@ -529,6 +626,7 @@ export function FinancialChart({
           onChooseCut={chooseCut}
           showGrowthLine={showGrowthLine}
           onGrowthLineToggle={onGrowthLineToggle}
+          priceToggle={priceToggle}
         />
       ) : (
         <ChartLegend
@@ -546,6 +644,7 @@ export function FinancialChart({
           onToggle={toggleSelection}
           showGrowthLine={showGrowthLine}
           onGrowthLineToggle={onGrowthLineToggle}
+          priceToggle={priceToggle}
         />
       )}
       <p className="mt-3 text-xs text-muted-foreground">
@@ -554,6 +653,12 @@ export function FinancialChart({
           { restated: "hatched bars" }
         )}
       </p>
+      {drawPrice && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          Gray line, right axis: the share price at each period&apos;s close,
+          split-adjusted.
+        </p>
+      )}
     </div>
   );
 }
@@ -704,6 +809,13 @@ function buildFrames(
   return frames;
 }
 
+/** The share price's legend button: whether it is drawn, and its switch. */
+interface PriceToggle {
+  shown: boolean;
+  onToggle: (show: boolean) => void;
+  color: string;
+}
+
 function ExclusiveCutLegend({
   cuts,
   activeCutId,
@@ -714,6 +826,7 @@ function ExclusiveCutLegend({
   onChooseCut,
   showGrowthLine,
   onGrowthLineToggle,
+  priceToggle,
 }: {
   cuts: StackCut[];
   activeCutId: string | null;
@@ -724,6 +837,7 @@ function ExclusiveCutLegend({
   onChooseCut: (cutId: string, segmentName?: string) => void;
   showGrowthLine: boolean;
   onGrowthLineToggle?: (show: boolean) => void;
+  priceToggle: PriceToggle | null;
 }) {
   const conceptGroups = activeGroups.filter(group => group.conceptTotal);
 
@@ -809,6 +923,16 @@ function ExclusiveCutLegend({
           swatch="line"
         />
       )}
+      {priceToggle && (
+        <LegendButton
+          label="Share price"
+          color={priceToggle.color}
+          active={priceToggle.shown}
+          selected={priceToggle.shown}
+          onClick={() => priceToggle.onToggle(!priceToggle.shown)}
+          swatch="line"
+        />
+      )}
     </div>
   );
 }
@@ -876,6 +1000,7 @@ function ChartLegend({
   onToggle,
   showGrowthLine,
   onGrowthLineToggle,
+  priceToggle,
 }: {
   groups: LegendGroup[];
   activeSelection: string[];
@@ -884,8 +1009,9 @@ function ChartLegend({
   onToggle: (name: string) => void;
   showGrowthLine: boolean;
   onGrowthLineToggle?: (show: boolean) => void;
+  priceToggle: PriceToggle | null;
 }) {
-  if (groups.length === 0 && !onGrowthLineToggle) return null;
+  if (groups.length === 0 && !onGrowthLineToggle && !priceToggle) return null;
 
   return (
     <div className="flex flex-wrap items-start gap-x-6 gap-y-3 mt-3 px-1">
@@ -945,6 +1071,16 @@ function ChartLegend({
           active={showGrowthLine}
           selected={showGrowthLine}
           onClick={() => onGrowthLineToggle(!showGrowthLine)}
+          swatch="line"
+        />
+      )}
+      {priceToggle && (
+        <LegendButton
+          label="Share price"
+          color={priceToggle.color}
+          active={priceToggle.shown}
+          selected={priceToggle.shown}
+          onClick={() => priceToggle.onToggle(!priceToggle.shown)}
           swatch="line"
         />
       )}
@@ -1012,6 +1148,8 @@ function renderTooltip({
   dimension,
   formatValue,
   growth,
+  price,
+  priceCurrency,
   activeSelection,
   noteFor,
   totalNote,
@@ -1023,6 +1161,8 @@ function renderTooltip({
   dimension: string | null;
   formatValue: (value: number) => string;
   growth: number | null;
+  price: PeriodPrice | null;
+  priceCurrency: string | null;
   activeSelection: string[];
   noteFor: (name: string, value: number) => string | null;
   totalNote: string | null;
@@ -1139,6 +1279,14 @@ function renderTooltip({
       <div style="display: flex; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e2e8f0;">
         <span style="display: inline-block; width: 10px; height: 10px; background-color: #dc2626; margin-right: 8px; border-radius: 2px;"></span>
         <span style="color: ${growthColor}; font-weight: 600;">YoY Growth: ${growth.toFixed(1)}%</span>
+      </div>`;
+  }
+
+  if (price) {
+    html += `
+      <div style="display: flex; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e2e8f0;">
+        <span style="display: inline-block; width: 10px; height: 2px; background-color: ${PRICE_COLOR}; margin-right: 8px;"></span>
+        <span style="color: ${PRICE_COLOR};">Share price: <span style="font-weight: 600;">${escapeHtml(formatPrice(price.close, priceCurrency))}</span> at the close of ${escapeHtml(dayLabel(price.close_date))}</span>
       </div>`;
   }
 

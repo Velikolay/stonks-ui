@@ -33,6 +33,7 @@ import {
   yearEarlier,
 } from "./kpi-model";
 import { type ChartTheme, useChartTheme } from "./kpi-theme";
+import type { PeriodPriceLine } from "@/components/prices/price-model";
 import type { ReviewFact } from "@/lib/services/kpi-review";
 import { factPeriod, type Placement } from "./review/review-format";
 import { KpiReviewPanel, Selection } from "./review/kpi-review-panel";
@@ -57,6 +58,8 @@ interface KpiCardProps {
   calendar?: FiscalCalendar | null;
   /** The company's stock splits, marked on a per-share KPI's chart. */
   splits?: StockSplit[];
+  /** The share price per period, drawn beside the KPI; null when off. */
+  price?: PeriodPriceLine | null;
   /** The axis to open on where the KPI is cut by it, as `?cut=` asks. */
   initialCut?: string | null;
   /** Review mode: the KPI's proposals and issues; null when it is off. */
@@ -339,6 +342,7 @@ export function KpiCard({
   latestByTimeline,
   calendar = null,
   splits = [],
+  price = null,
   initialCut,
   review,
   onGranularityChange,
@@ -872,8 +876,17 @@ export function KpiCard({
             onSelect={setSelectedOrder}
             splits={splitMarks}
             gap={gap}
+            price={price}
           />
         )}
+        {!showTable &&
+          price &&
+          periods.some(p => price.values.has(p.order)) && (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Gray line, right axis: the share price at each period&apos;s
+              close, split-adjusted.
+            </p>
+          )}
 
         <div className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
           <div className="flex items-center justify-between">

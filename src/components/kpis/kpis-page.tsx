@@ -2,9 +2,10 @@
 
 import { calendarOf } from "@/lib/fiscal-period";
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
+import { Segmented } from "@/components/ui/segmented";
+import { CompanyNav } from "@/components/company-nav";
 import { cn } from "@/lib/utils";
 import {
   Granularity,
@@ -14,6 +15,15 @@ import {
   KpisService,
 } from "@/lib/services/kpis";
 import { SplitsService, StockSplit } from "@/lib/services/splits";
+import { PricesService } from "@/lib/services/prices";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import {
+  PeriodPriceLine,
+  priceLineInUrl,
+  pricesByOrder,
+  withPriceLine,
+} from "@/components/prices/price-model";
 import { KpiCard } from "./kpi-card";
 import {
   byRecency,
@@ -108,43 +118,6 @@ interface CardSpec {
   fromFiscalYear: number | null;
 }
 
-function Segmented<T extends string>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: Array<{ value: T; label: string }>;
-  value: T;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div
-      className="flex rounded-md border border-slate-200 p-0.5 dark:border-slate-700"
-      role="group"
-      aria-label={label}
-    >
-      {options.map(option => (
-        <button
-          key={option.value}
-          type="button"
-          onClick={() => onChange(option.value)}
-          aria-pressed={option.value === value}
-          className={cn(
-            "rounded px-3 py-1.5 text-sm",
-            option.value === value
-              ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-              : "text-slate-600 dark:text-slate-400"
-          )}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 /** Keep the granularity in the URL, so a view can be linked to. */
 function writeGranularity(granularity: Granularity) {
   const params = new URLSearchParams(window.location.search);
@@ -154,6 +127,16 @@ function writeGranularity(granularity: Granularity) {
     params.set("granularity", granularity);
   }
   const query = params.toString();
+  window.history.replaceState(
+    window.history.state,
+    "",
+    query ? `${window.location.pathname}?${query}` : window.location.pathname
+  );
+}
+
+/** `?price=1` draws the share price beside every KPI. */
+function writeShowPrice(show: boolean) {
+  const query = withPriceLine(window.location.search, show);
   window.history.replaceState(
     window.history.state,
     "",
@@ -255,6 +238,45 @@ export function KpisPage({ ticker }: KpisPageProps) {
       cancelled = true;
     };
   }, [ticker]);
+
+  // The share price per fiscal period, on both timelines, once it is asked
+  // for; null while it loads or where the company has no prices.
+  const [showPrice, setShowPrice] = useState(() =>
+    priceLineInUrl(searchParams.toString())
+  );
+  const [prices, setPrices] = useState<ByTimeline<PeriodPriceLine> | null>(
+    null
+  );
+  const [pricesMissing, setPricesMissing] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setPrices(null);
+    setPricesMissing(false);
+    if (!showPrice) return;
+    Promise.all([
+      PricesService.getPeriods(ticker, "quarterly"),
+      PricesService.getPeriods(ticker, "yearly"),
+    ])
+      .then(([quarterly, yearly]) => {
+        if (cancelled) return;
+        setPrices({
+          quarterly: {
+            values: pricesByOrder(quarterly.periods),
+            currency: quarterly.currency,
+          },
+          yearly: {
+            values: pricesByOrder(yearly.periods),
+            currency: yearly.currency,
+          },
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setPricesMissing(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ticker, showPrice]);
 
   useEffect(() => {
     let cancelled = false;
@@ -387,20 +409,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
               to where it is printed.
             </p>
           </div>
-          <nav className="flex gap-4 text-sm text-slate-600 dark:text-slate-400">
-            <Link
-              className="underline underline-offset-2"
-              href={`/${ticker}/charts`}
-            >
-              Charts
-            </Link>
-            <Link
-              className="underline underline-offset-2"
-              href={`/${ticker}/statements`}
-            >
-              Statements
-            </Link>
-          </nav>
+          <CompanyNav ticker={ticker} current="kpis" />
         </div>
 
         {review && (
@@ -431,6 +440,24 @@ export function KpisPage({ ticker }: KpisPageProps) {
             onChange={setRange}
             options={RANGES.map(r => ({ value: r.label, label: r.label }))}
           />
+          <div className="flex items-center gap-2">
+            <Switch
+              id="kpis-share-price"
+              checked={showPrice}
+              onCheckedChange={show => {
+                setShowPrice(show);
+                writeShowPrice(show);
+              }}
+            />
+            <Label htmlFor="kpis-share-price" className="cursor-pointer">
+              Share price
+            </Label>
+            {showPrice && pricesMissing && (
+              <span className="text-sm text-slate-500 dark:text-slate-400">
+                No prices are stored for {ticker}
+              </span>
+            )}
+          </div>
         </div>
 
         {error && (
@@ -480,6 +507,7 @@ export function KpisPage({ ticker }: KpisPageProps) {
                     latestByTimeline={latestByTimeline}
                     calendar={calendar}
                     splits={splits}
+                    price={prices?.[group.granularity] ?? null}
                     initialCut={initialCut}
                     review={review}
                     onGranularityChange={value => {
