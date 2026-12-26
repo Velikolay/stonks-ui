@@ -15,6 +15,12 @@ import {
   ViewSeries,
 } from "./kpi-model";
 import type { ChartTheme } from "./kpi-theme";
+import {
+  dayLabel,
+  formatPrice,
+  formatPriceAxis,
+  type PeriodPriceLine,
+} from "@/components/prices/price-model";
 
 interface KpiChartProps {
   form: ChartForm;
@@ -31,6 +37,8 @@ interface KpiChartProps {
   splits?: SplitMark[];
   /** The periods after the KPI's last result, up to the company's latest. */
   gap?: GapMark | null;
+  /** The share price at each period's close, on its own axis; null when off. */
+  price?: PeriodPriceLine | null;
 }
 
 /**
@@ -120,6 +128,7 @@ export function KpiChart({
   onSelect,
   splits = [],
   gap = null,
+  price = null,
 }: KpiChartProps) {
   // The click handler is attached once; it reads the current periods here.
   const live = useRef({ periods, onSelect });
@@ -128,6 +137,13 @@ export function KpiChart({
   const option = useMemo<EChartsOption>(() => {
     const isBars = form === "bars" || form === "stacked";
     const single = series.length === 1;
+    // The share price is a line of its own on the right axis, under the
+    // KPI's marks; a period with no close (not yet ended, before the
+    // listing) leaves a gap.
+    const priceValues = price
+      ? periods.map(p => price.values.get(p.order)?.close ?? null)
+      : [];
+    const drawPrice = priceValues.some(v => v !== null);
     const selectedLabel =
       periods.find(p => p.order === selectedOrder)?.label ?? null;
     // A split is a dashed line at the first period on the new share count;
@@ -416,7 +432,7 @@ export function KpiChart({
         emphasis: { scale: false },
         // One line: its latest value rides the end of the line.
         endLabel: {
-          show: single && result,
+          show: single && result && !drawPrice,
           color: theme.text,
           fontSize: 12,
           fontWeight: 600,
@@ -427,12 +443,39 @@ export function KpiChart({
       };
     });
 
+    const priceSeries = drawPrice
+      ? [
+          {
+            name: "Share price",
+            type: "line" as const,
+            yAxisIndex: 1,
+            data: priceValues,
+            z: 1,
+            silent: true,
+            showSymbol: false,
+            connectNulls: false,
+            lineStyle: { width: 1.5, color: theme.textSecondary, opacity: 0.8 },
+            itemStyle: { color: theme.textSecondary },
+            emphasis: { disabled: true },
+          },
+        ]
+      : [];
+    /** The tooltip's price line for a period: its close, and the day. */
+    const priceRow = (order: number) => {
+      const close = price?.values.get(order);
+      if (!drawPrice || !close) return "";
+      return `<div style="margin-top:4px;color:${theme.textSecondary}">Share price <strong style="color:${theme.text}">${escapeHtml(formatPrice(close.close, price?.currency ?? null))}</strong> · close of ${escapeHtml(dayLabel(close.close_date))}</div>`;
+    };
+
     return {
       animation: false,
       grid: {
         left: 4,
         // Room for the line's end label, or for the last period's label.
-        right: !isBars && single && layers.includes("result") ? 64 : 24,
+        right:
+          !isBars && single && layers.includes("result") && !drawPrice
+            ? 64
+            : 24,
         top: 12,
         bottom: 4,
         containLabel: true,
@@ -460,19 +503,39 @@ export function KpiChart({
             ]
           : []),
       ],
-      yAxis: {
-        type: "value",
-        // A line may leave zero to show its movement; a bar's length is its
-        // value, so bars always start at zero.
-        scale: !isBars,
-        splitNumber: 4,
-        axisLabel: {
-          color: theme.textSecondary,
-          fontSize: 11,
-          formatter: (value: number) => formatKpi(value, unit, { axis: true }),
+      yAxis: [
+        {
+          type: "value",
+          // A line may leave zero to show its movement; a bar's length is its
+          // value, so bars always start at zero.
+          scale: !isBars,
+          splitNumber: 4,
+          axisLabel: {
+            color: theme.textSecondary,
+            fontSize: 11,
+            formatter: (value: number) =>
+              formatKpi(value, unit, { axis: true }),
+          },
+          splitLine: { lineStyle: { color: theme.grid, type: "solid" } },
         },
-        splitLine: { lineStyle: { color: theme.grid, type: "solid" } },
-      },
+        ...(drawPrice
+          ? [
+              {
+                type: "value" as const,
+                position: "right" as const,
+                scale: true,
+                splitNumber: 4,
+                axisLabel: {
+                  color: theme.textSecondary,
+                  fontSize: 11,
+                  formatter: (value: number) =>
+                    formatPriceAxis(value, price?.currency ?? null),
+                },
+                splitLine: { show: false },
+              },
+            ]
+          : []),
+      ],
       tooltip: {
         trigger: "axis",
         confine: true,
@@ -515,14 +578,15 @@ export function KpiChart({
             .filter(Boolean)
             .join("");
           if (!rows) {
-            return `<div style="color:${theme.textSecondary}">${escapeHtml(periodLabel(period.label, period.end))}</div><div style="margin-top:2px">Not reported</div>`;
+            return `<div style="color:${theme.textSecondary}">${escapeHtml(periodLabel(period.label, period.end))}</div><div style="margin-top:2px">Not reported</div>${priceRow(period.order)}`;
           }
-          return `<div style="color:${theme.textSecondary}">${escapeHtml(periodLabel(period.label, period.end))}</div>${rows}<div style="color:${theme.textSecondary};margin-top:4px;font-size:11px">Click for the source</div>`;
+          return `<div style="color:${theme.textSecondary}">${escapeHtml(periodLabel(period.label, period.end))}</div>${rows}${priceRow(period.order)}<div style="color:${theme.textSecondary};margin-top:4px;font-size:11px">Click for the source</div>`;
         },
       },
       series: gapLines.length
         ? [
             ...chartSeries,
+            ...priceSeries,
             // Carries the split lines that sit between bars; it draws no data.
             {
               type: "line" as const,
@@ -537,10 +601,21 @@ export function KpiChart({
               },
             },
           ]
-        : chartSeries,
+        : [...chartSeries, ...priceSeries],
       ...(visualMaps.length ? { visualMap: visualMaps } : {}),
     } as EChartsOption;
-  }, [form, periods, series, layers, unit, theme, selectedOrder, splits, gap]);
+  }, [
+    form,
+    periods,
+    series,
+    layers,
+    unit,
+    theme,
+    selectedOrder,
+    splits,
+    gap,
+    price,
+  ]);
 
   return (
     <ReactECharts

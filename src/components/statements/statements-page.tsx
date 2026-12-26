@@ -9,6 +9,7 @@ import {
 } from "@/lib/services/financial-data";
 import { CompaniesService } from "@/lib/services/companies";
 import { FinancialTable } from "./financial-table";
+import { CompanyNav } from "@/components/company-nav";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -337,9 +338,12 @@ export function StatementsPage({ ticker }: StatementsPageProps) {
   return (
     <div className="container mx-auto p-6">
       <div className="mb-6">
-        <h1 className="text-3xl font-bold mb-2">
-          Financial Statements - {ticker}
-        </h1>
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-4">
+          <h1 className="text-3xl font-bold">
+            Financial Statements - {ticker}
+          </h1>
+          <CompanyNav ticker={ticker} current="statements" />
+        </div>
 
         {/* Granularity Toggle and Display Options */}
         <div className="flex gap-4 items-center mb-4">
