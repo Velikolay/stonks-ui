@@ -68,6 +68,9 @@ const ADJUSTMENT_NOTES: Record<PriceAdjustment, string> = {
   none: "As traded on the day: a split shows as a step in the price.",
 };
 
+/** One empty list, so the chart's memo holds while the events load. */
+const NO_EVENTS: PriceEvent[] = [];
+
 /** Keep the view in the URL, so it can be linked to. */
 function writeUrl(view: PriceView) {
   const query = writeView(window.location.search, view);
@@ -92,7 +95,8 @@ export function PricesPage({ ticker }: { ticker: string }) {
   );
   const [series, setSeries] = useState<PriceSeries | null>(null);
   const [latest, setLatest] = useState<LatestPrice | null>(null);
-  const [events, setEvents] = useState<PriceEvent[]>([]);
+  // Null until they load, and where they failed: the splits are not known.
+  const [events, setEvents] = useState<PriceEvent[] | null>(null);
   const [kinds, setKinds] = useState<ReadonlySet<PriceEventKind>>(
     () => new Set(DEFAULT_EVENT_KINDS)
   );
@@ -108,7 +112,7 @@ export function PricesPage({ ticker }: { ticker: string }) {
     let cancelled = false;
     // Another company's quote and markers are never shown while this one's load.
     setLatest(null);
-    setEvents([]);
+    setEvents(null);
     setSeries(null);
     PricesService.getLatest([ticker])
       .then(data => {
@@ -122,7 +126,7 @@ export function PricesPage({ ticker }: { ticker: string }) {
         if (!cancelled) setEvents(data);
       })
       .catch(() => {
-        if (!cancelled) setEvents([]);
+        if (!cancelled) setEvents(null);
       });
     return () => {
       cancelled = true;
@@ -159,10 +163,15 @@ export function PricesPage({ ticker }: { ticker: string }) {
 
   const custom = view.start !== null || view.end !== null;
   // As traded, a split inside the window is most of the change: none is
-  // shown, as the KPI cards show none across a split.
+  // shown, as the KPI cards show none across a split, nor while the splits
+  // are not known (the events still loading, or failed).
+  const asTraded = series?.adjustment === "none";
   const acrossSplit =
-    series?.adjustment === "none" && splitInside(series, events);
-  const change = series && !acrossSplit ? rangeChange(series) : null;
+    asTraded && events !== null && splitInside(series, events);
+  const change =
+    series && !(asTraded && (events === null || acrossSplit))
+      ? rangeChange(series)
+      : null;
   const currency = series?.currency ?? latest?.currency ?? null;
 
   const toggleKind = (kind: PriceEventKind) =>
@@ -252,7 +261,15 @@ export function PricesPage({ ticker }: { ticker: string }) {
               aria-label="To"
               className="rounded bg-transparent px-2 py-1 text-slate-700 dark:text-slate-300 dark:[color-scheme:dark]"
               value={view.end ?? series?.end ?? ""}
-              onChange={e => update({ ...view, end: e.target.value || null })}
+              onChange={e => {
+                const end = e.target.value || null;
+                // A start left open would be the listing's first day, not
+                // the preset's start the From box shows: keep that one.
+                const start = end
+                  ? (view.start ?? series?.start ?? null)
+                  : view.start;
+                update({ ...view, start, end });
+              }}
             />
           </div>
           <Segmented
@@ -370,7 +387,7 @@ export function PricesPage({ ticker }: { ticker: string }) {
               {series.bars.length ? (
                 <PriceChart
                   series={series}
-                  events={events}
+                  events={events ?? NO_EVENTS}
                   kinds={kinds}
                   form={view.form}
                   log={view.log}
