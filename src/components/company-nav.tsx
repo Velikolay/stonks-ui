@@ -1,12 +1,18 @@
 import Link from "next/link";
 
-export type CompanyPage = "charts" | "statements" | "kpis" | "prices";
+export type CompanyPage =
+  | "charts"
+  | "statements"
+  | "kpis"
+  | "prices"
+  | "ratios";
 
 const PAGES: Array<{ page: CompanyPage; label: string }> = [
   { page: "charts", label: "Charts" },
   { page: "statements", label: "Statements" },
   { page: "kpis", label: "KPIs" },
   { page: "prices", label: "Prices" },
+  { page: "ratios", label: "Ratios" },
 ];
 
 /** The company's pages, the current one marked rather than linked. */
