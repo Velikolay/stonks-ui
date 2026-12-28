@@ -51,8 +51,11 @@ export interface RatioDefinition {
 export interface RatioInputRow {
   input: string;
   label: string;
-  /** Absent from an API before it was served. */
-  unit?: "currency" | "per_share" | "shares" | "count";
+  /**
+   * Absent from an API before it was served. `percent` is in percent points
+   * (12.5 is 12.5%): the consensus' expected EPS growth, which PEG divides by.
+   */
+  unit?: "currency" | "per_share" | "shares" | "count" | "percent";
   granularity: RatioGranularity;
   fiscal_year: number;
   /** 0 for a year. */

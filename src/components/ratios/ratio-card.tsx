@@ -45,8 +45,9 @@ interface RatioCardProps {
 /**
  * An input's figure by its unit: an amount compact with its currency
  * ($416.16B), a per-share figure in full ($8.97, NT$2,905.93), a count
- * compact (14.94B shares). Against an API that sends no unit, a figure in a
- * currency under a thousand is read as per share (a close, an EPS).
+ * compact (14.94B shares), a percent in percent points (12.59%). Against an
+ * API that sends no unit, a figure in a currency under a thousand is read as
+ * per share (a close, an EPS).
  */
 export function formatInput(
   value: number,
@@ -55,6 +56,9 @@ export function formatInput(
 ): string {
   const abs = Math.abs(value);
   const sign = value < 0 ? "−" : "";
+  if (unit === "percent") {
+    return `${sign}${abs.toFixed(2)}%`;
+  }
   const symbol = currency ? currencySymbol(currency) : "";
   const perShare = unit
     ? unit === "per_share"
