@@ -13,10 +13,19 @@ import {
 import { fiscalLabel } from "@/lib/fiscal-period";
 import type { DailyRatios, RatioUnit } from "@/lib/services/ratios";
 import {
+  type AxisBounds,
   axisBounds,
   dailyPoints,
   formatRatio,
+  gapOn,
+  labelledPeaks,
   newPeriods,
+  noValueText,
+  notPositiveRuns,
+  type OffScaleRun,
+  offScaleRuns,
+  offScaleSide,
+  pinnedToEdge,
   referenceOf,
 } from "./ratio-model";
 
@@ -38,12 +47,67 @@ interface TooltipParam {
   dataIndex: number;
 }
 
+/** A shaded stretch's label shows where it spans this share of the days. */
+const SHADE_LABEL_SHARE = 0.04;
+
+/**
+ * The days a line runs past the axis, held at the edge as a dashed line, its
+ * furthest value marked beside the edge: the line itself leaves the chart.
+ */
+function edgeSeries(
+  values: Array<number | null>,
+  runs: OffScaleRun[],
+  labelled: Set<number>,
+  dates: string[],
+  bounds: AxisBounds,
+  color: string,
+  labelColor: string,
+  format: (value: number) => string
+) {
+  if (!runs.length) return [];
+  return [
+    {
+      type: "line" as const,
+      data: pinnedToEdge(values, bounds),
+      connectNulls: false,
+      showSymbol: false,
+      silent: true,
+      lineStyle: { width: 1.5, color, type: "dashed" as const },
+      itemStyle: { color },
+      emphasis: { disabled: true },
+      markPoint: {
+        silent: true,
+        animation: false,
+        data: runs.map(run => {
+          const above = run.side === "above";
+          return {
+            coord: [dates[run.peakIndex], above ? bounds.max : bounds.min],
+            symbol: "triangle",
+            symbolSize: 8,
+            symbolRotate: above ? 0 : 180,
+            itemStyle: { color },
+            label: {
+              show: labelled.has(run.peakIndex),
+              position: above ? ("bottom" as const) : ("top" as const),
+              formatter: `${above ? "↑" : "↓"} ${format(run.peak)}`,
+              color: labelColor,
+              fontSize: 10,
+            },
+          };
+        }),
+      },
+    },
+  ];
+}
+
 /**
  * A market ratio on every trading day of the window, sampled as the price
  * chart samples its bars: the line, the window's median dashed with the band
  * of its middle half behind it, and a dotted line where a new fiscal
  * period's figures took effect, so a step in the ratio reads as results
- * rather than the market.
+ * rather than the market. Days on which the ratio means nothing (a P/E over
+ * a trailing loss) are shaded, and days drawn past an axis cut at a spike
+ * are held at the edge with their furthest value marked.
  */
 export function ValuationChart({
   daily,
@@ -61,6 +125,17 @@ export function ValuationChart({
     const color = theme.series[0];
     const reference = referenceOf(daily.stats?.[ratio]);
     const bounds = axisBounds(daily.stats?.[ratio]);
+    const values = points.map(p => p.value);
+    const twinValues = twin ? twin.map(p => p.value) : null;
+    const offScale = offScaleRuns(values, bounds);
+    const twinOffScale = twinValues ? offScaleRuns(twinValues, bounds) : [];
+    const [peaks, twinPeaks] = labelledPeaks(
+      [offScale, twinOffScale],
+      dates.length
+    );
+    const format = (value: number) => formatRatio(value, unit, currency);
+    const shaded = notPositiveRuns(daily, ratio, dates);
+    const labelFrom = Math.max(3, Math.round(dates.length * SHADE_LABEL_SHARE));
     const dateLabel = axisDateFormatter(daily.start, daily.end);
     const labelled = axisLabelIndexes(dates, daily.start, daily.end);
     // Each new period on the first sampled day on or after it takes effect.
@@ -176,25 +251,34 @@ export function ValuationChart({
           const base = baseOn(point.date);
           const named = (name: string, text: string) =>
             twin ? `${escapeHtml(name)} ${text}` : text;
+          // Past the axis the line has left the chart: say so beside it.
+          const past = (value: number) =>
+            offScaleSide(value, bounds) === null
+              ? ""
+              : ` ${muted("past the chart's scale")}`;
           const value =
             point.value === null
-              ? named(
-                  label,
-                  "No value: no figures yet, or a denominator at or below zero"
-                )
+              ? escapeHtml(noValueText(gapOn(daily, ratio, point.date), label))
               : named(
                   label,
-                  `<strong>${escapeHtml(formatRatio(point.value, unit, currency))}</strong>`
+                  `<strong>${escapeHtml(format(point.value))}</strong>${past(point.value)}`
                 );
           const twinValue = twin?.[params[0]?.dataIndex ?? -1]?.value;
           const second =
             compare && twin
-              ? `<div style="margin-top:2px">${named(
-                  compare.label,
+              ? `<div style="margin-top:2px">${
                   twinValue === null || twinValue === undefined
-                    ? muted("no value")
-                    : `<strong>${escapeHtml(formatRatio(twinValue, unit, currency))}</strong>`
-                )}</div>`
+                    ? muted(
+                        noValueText(
+                          gapOn(daily, compare.ratio, point.date),
+                          compare.label
+                        )
+                      )
+                    : named(
+                        compare.label,
+                        `<strong>${escapeHtml(format(twinValue))}</strong>${past(twinValue)}`
+                      )
+                }</div>`
               : "";
           const on = base
             ? `<div style="margin-top:2px">${muted(`On ${fiscalLabel(base.fiscal_year, base.fiscal_quarter || null)} figures${base.approximate ? ", approximate" : ""}`)}</div>`
@@ -205,7 +289,7 @@ export function ValuationChart({
       series: [
         {
           type: "line" as const,
-          data: points.map(p => p.value),
+          data: values,
           connectNulls: false,
           showSymbol: false,
           symbol: "circle",
@@ -241,6 +325,57 @@ export function ValuationChart({
                 itemStyle: { color: theme.series[1] },
                 emphasis: { disabled: true },
                 z: 1,
+              },
+            ]
+          : []),
+        ...edgeSeries(
+          values,
+          offScale,
+          peaks,
+          dates,
+          bounds,
+          color,
+          theme.textSecondary,
+          format
+        ),
+        ...(twinValues
+          ? edgeSeries(
+              twinValues,
+              twinOffScale,
+              twinPeaks,
+              dates,
+              bounds,
+              theme.series[1],
+              theme.textSecondary,
+              format
+            )
+          : []),
+        // The stretches the ratio means nothing on: a loss under a P/E,
+        // a deficit under P/B. Tinted apart from the band's gray.
+        ...(shaded.length
+          ? [
+              {
+                type: "line" as const,
+                data: dates.map(() => null),
+                silent: true,
+                markArea: {
+                  silent: true,
+                  animation: false,
+                  itemStyle: { color: `${theme.series[7]}1f` },
+                  data: shaded.map(run => [
+                    {
+                      xAxis: run.from,
+                      label: {
+                        show: run.days >= labelFrom,
+                        position: "insideTop" as const,
+                        formatter: run.label,
+                        color: theme.textSecondary,
+                        fontSize: 10,
+                      },
+                    },
+                    { xAxis: run.to },
+                  ]),
+                },
               },
             ]
           : []),

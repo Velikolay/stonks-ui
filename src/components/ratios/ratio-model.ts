@@ -5,6 +5,7 @@ import type {
   RatioBasis,
   RatioCategory,
   RatioDefinition,
+  RatioGap,
   RatioGranularity,
   RatioSeries,
   RatioStats,
@@ -514,6 +515,172 @@ export function axisBounds(stats: RatioStats | null | undefined): AxisBounds {
     stats.max !== null && stats.max > high + far ? high + reach : null;
   const min = stats.min !== null && stats.min < low - far ? low - reach : null;
   return { min, max };
+}
+
+/**
+ * The run with no value a sampled day falls in, for one ratio: null where
+ * the day has a value, or the API serves no gaps.
+ */
+export function gapOn(
+  daily: DailyRatios,
+  key: string,
+  date: string
+): RatioGap | null {
+  for (const gap of daily.gaps?.[key] ?? []) {
+    if (gap.start <= date && date <= gap.end) return gap;
+  }
+  return null;
+}
+
+/**
+ * Why a day has no value, as the tooltip says it: "No P/E: trailing EPS at
+ * or below zero" for Amazon's days after its 2022 loss.
+ */
+export function noValueText(gap: RatioGap | null, label: string): string {
+  if (gap?.reason === "not_positive") {
+    return `No ${label}: ${gap.figures ?? "the figure it divides by"} at or below zero`;
+  }
+  if (gap?.reason === "no_figure") {
+    return `No ${label}: nothing to divide by that day (no results yet, or no consensus seen in the 120 days before)`;
+  }
+  return `No ${label}: no figures yet, or a denominator at or below zero`;
+}
+
+/** A label that fits over a shaded stretch: "Trailing EPS ≤ 0". */
+const SHADE_LABEL_UP_TO = 24;
+
+/**
+ * A stretch the ratio means nothing on, as a range of the chart's sampled
+ * days: a run of days whose figure it needs above zero was not (a P/E over a
+ * trailing loss), widened to the days with a value either side, so the
+ * shade covers the break in the line and a run of one day still shows.
+ */
+export interface ShadedRun {
+  from: string;
+  to: string;
+  /** Sampled days in the run, which decides whether its label fits. */
+  days: number;
+  label: string;
+}
+
+export function notPositiveRuns(
+  daily: DailyRatios,
+  key: string,
+  dates: string[]
+): ShadedRun[] {
+  const out: ShadedRun[] = [];
+  for (const gap of daily.gaps?.[key] ?? []) {
+    if (gap.reason !== "not_positive") continue;
+    const first = dates.indexOf(gap.start);
+    const last = dates.indexOf(gap.end);
+    if (first < 0 || last < first) continue;
+    const figures = gap.figures ?? "";
+    const label =
+      figures && figures.length <= SHADE_LABEL_UP_TO
+        ? `${figures[0].toUpperCase()}${figures.slice(1)} ≤ 0`
+        : "Not meaningful";
+    out.push({
+      from: dates[Math.max(0, first - 1)],
+      to: dates[Math.min(dates.length - 1, last + 1)],
+      days: last - first + 1,
+      label,
+    });
+  }
+  return out;
+}
+
+/** Whether a value is drawn past the value axis that `bounds` cut. */
+export function offScaleSide(
+  value: number | null,
+  bounds: AxisBounds
+): "above" | "below" | null {
+  if (value === null) return null;
+  if (bounds.max !== null && value > bounds.max) return "above";
+  if (bounds.min !== null && value < bounds.min) return "below";
+  return null;
+}
+
+/**
+ * A run of days drawn past the axis that `axisBounds` cut (Amazon's P/E of
+ * 251× to 322× in May to July 2023, past a five-year axis that stops at
+ * 204×): the line leaves the chart there, so the chart pins the run to the
+ * edge and marks its furthest value.
+ */
+export interface OffScaleRun {
+  side: "above" | "below";
+  start: number;
+  end: number;
+  /** The index and value furthest past the edge. */
+  peakIndex: number;
+  peak: number;
+}
+
+export function offScaleRuns(
+  values: Array<number | null>,
+  bounds: AxisBounds
+): OffScaleRun[] {
+  const out: OffScaleRun[] = [];
+  values.forEach((value, index) => {
+    const side = offScaleSide(value, bounds);
+    if (side === null || value === null) return;
+    const last = out[out.length - 1];
+    if (last && last.side === side && last.end === index - 1) {
+      last.end = index;
+      const further = side === "above" ? value > last.peak : value < last.peak;
+      if (further) {
+        last.peak = value;
+        last.peakIndex = index;
+      }
+    } else {
+      out.push({
+        side,
+        start: index,
+        end: index,
+        peakIndex: index,
+        peak: value,
+      });
+    }
+  });
+  return out;
+}
+
+/**
+ * Which runs past the axis get their furthest value written beside the
+ * edge: the furthest first, then each run at least `share` of the window's
+ * days from every one labelled before, over every line drawn, so Amazon's
+ * 2012-2016 runs (3,151×, 1,424×, 869×, the forward P/E's 557×) do not
+ * print over each other. The others keep their marker.
+ */
+export function labelledPeaks(
+  lines: OffScaleRun[][],
+  days: number,
+  share = 0.08
+): Array<Set<number>> {
+  const apart = Math.max(1, Math.round(days * share));
+  const all = lines.flatMap((runs, line) => runs.map(run => ({ run, line })));
+  all.sort((a, b) => Math.abs(b.run.peak) - Math.abs(a.run.peak));
+  const placed: number[] = [];
+  const out = lines.map(() => new Set<number>());
+  for (const { run, line } of all) {
+    if (placed.every(at => Math.abs(at - run.peakIndex) >= apart)) {
+      placed.push(run.peakIndex);
+      out[line].add(run.peakIndex);
+    }
+  }
+  return out;
+}
+
+/** Each value past the axis held at the edge it passed, the others null. */
+export function pinnedToEdge(
+  values: Array<number | null>,
+  bounds: AxisBounds
+): Array<number | null> {
+  return values.map(value => {
+    const side = offScaleSide(value, bounds);
+    if (side === "above") return bounds.max;
+    if (side === "below") return bounds.min;
+    return null;
+  });
 }
 
 /**

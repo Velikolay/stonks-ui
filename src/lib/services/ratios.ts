@@ -132,6 +132,20 @@ export interface RatioBase {
   approximate: boolean;
 }
 
+/**
+ * A run of sampled days on which a ratio has no value, and why.
+ * `not_positive`: a figure it needs above zero is at or below it (a trailing
+ * loss under a P/E), so the ratio means nothing there; `figures` names it.
+ * `no_figure`: nothing to divide (no results yet, no consensus seen within
+ * 120 days, a figure the base lacks).
+ */
+export interface RatioGap {
+  start: string;
+  end: string;
+  reason: "not_positive" | "no_figure";
+  figures?: string | null;
+}
+
 /** A sampled day: its last trading day, and each ratio asked (null: none that day). */
 export interface DailyRatioRow {
   date: string;
@@ -153,6 +167,8 @@ export interface DailyRatios {
   rows: DailyRatioRow[];
   bases: RatioBase[];
   stats: Record<string, RatioStats> | null;
+  /** Each ratio's runs with no value; absent from an API before they were served. */
+  gaps?: Record<string, RatioGap[]>;
 }
 
 export interface LatestPeriodRatio {
