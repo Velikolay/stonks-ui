@@ -224,7 +224,23 @@ export interface RatiosView {
   daily: string;
   dailyRange: PriceRange;
   dailyBasis: DailyBasis;
+  /** Whether the daily chart draws the ratio's trailing or forward twin beside it. */
+  compare: boolean;
 }
+
+/**
+ * Each trailing market ratio and its forward twin, both ways: the daily
+ * chart draws one beside the other, so a P/E reads against what the
+ * analysts expect the next twelve months to earn.
+ */
+export const COUNTERPARTS: Readonly<Record<string, string>> = {
+  pe: "forward_pe",
+  forward_pe: "pe",
+  ps: "forward_ps",
+  forward_ps: "ps",
+  ev_sales: "forward_ev_sales",
+  forward_ev_sales: "ev_sales",
+};
 
 export const DEFAULT_VIEW: RatiosView = {
   timeline: "ttm",
@@ -233,6 +249,7 @@ export const DEFAULT_VIEW: RatiosView = {
   daily: "pe",
   dailyRange: "5y",
   dailyBasis: "as_known",
+  compare: true,
 };
 
 export const YEAR_RANGES: Array<{ label: string; years: number | null }> = [
@@ -278,6 +295,7 @@ export function readView(search: string): RatiosView {
       : DEFAULT_VIEW.dailyRange,
     dailyBasis:
       params.get("daily_basis") === "restated" ? "restated" : "as_known",
+    compare: params.get("compare") !== "0",
   };
 }
 
@@ -298,6 +316,7 @@ export function writeView(search: string, view: RatiosView): string {
   set("ratio", view.daily, DEFAULT_VIEW.daily);
   set("range", view.dailyRange, DEFAULT_VIEW.dailyRange);
   set("daily_basis", view.dailyBasis, DEFAULT_VIEW.dailyBasis);
+  set("compare", view.compare ? "1" : "0", DEFAULT_VIEW.compare ? "1" : "0");
   return params.toString();
 }
 

@@ -5,7 +5,8 @@ export type CompanyPage =
   | "statements"
   | "kpis"
   | "prices"
-  | "ratios";
+  | "ratios"
+  | "estimates";
 
 const PAGES: Array<{ page: CompanyPage; label: string }> = [
   { page: "charts", label: "Charts" },
@@ -13,6 +14,7 @@ const PAGES: Array<{ page: CompanyPage; label: string }> = [
   { page: "kpis", label: "KPIs" },
   { page: "prices", label: "Prices" },
   { page: "ratios", label: "Ratios" },
+  { page: "estimates", label: "Estimates" },
 ];
 
 /** The company's pages, the current one marked rather than linked. */
