@@ -24,6 +24,10 @@ interface ValuationChartProps {
   daily: DailyRatios;
   ratio: string;
   unit: RatioUnit;
+  /** The ratio's label, named in the tooltip where a second line is drawn. */
+  label: string;
+  /** A second ratio of the same unit, drawn beside it (its forward twin). */
+  compare?: { ratio: string; label: string } | null;
   theme: ChartTheme;
 }
 
@@ -45,10 +49,13 @@ export function ValuationChart({
   daily,
   ratio,
   unit,
+  label,
+  compare = null,
   theme,
 }: ValuationChartProps) {
   const option = useMemo<EChartsOption>(() => {
     const points = dailyPoints(daily, ratio);
+    const twin = compare ? dailyPoints(daily, compare.ratio) : null;
     const dates = points.map(p => p.date);
     const { currency } = daily;
     const color = theme.series[0];
@@ -167,14 +174,32 @@ export function ValuationChart({
           const muted = (text: string) =>
             `<span style="color:${theme.textSecondary}">${escapeHtml(text)}</span>`;
           const base = baseOn(point.date);
+          const named = (name: string, text: string) =>
+            twin ? `${escapeHtml(name)} ${text}` : text;
           const value =
             point.value === null
-              ? "No value: no figures yet, or a denominator at or below zero"
-              : `<strong>${escapeHtml(formatRatio(point.value, unit, currency))}</strong>`;
+              ? named(
+                  label,
+                  "No value: no figures yet, or a denominator at or below zero"
+                )
+              : named(
+                  label,
+                  `<strong>${escapeHtml(formatRatio(point.value, unit, currency))}</strong>`
+                );
+          const twinValue = twin?.[params[0]?.dataIndex ?? -1]?.value;
+          const second =
+            compare && twin
+              ? `<div style="margin-top:2px">${named(
+                  compare.label,
+                  twinValue === null || twinValue === undefined
+                    ? muted("no value")
+                    : `<strong>${escapeHtml(formatRatio(twinValue, unit, currency))}</strong>`
+                )}</div>`
+              : "";
           const on = base
             ? `<div style="margin-top:2px">${muted(`On ${fiscalLabel(base.fiscal_year, base.fiscal_quarter || null)} figures${base.approximate ? ", approximate" : ""}`)}</div>`
             : "";
-          return `<div>${muted(barLabel(point.date, daily.interval))}</div><div style="margin-top:2px">${value}</div>${on}`;
+          return `<div>${muted(barLabel(point.date, daily.interval))}</div><div style="margin-top:2px">${value}</div>${second}${on}`;
         },
       },
       series: [
@@ -205,9 +230,23 @@ export function ValuationChart({
               }
             : {}),
         },
+        ...(compare && twin
+          ? [
+              {
+                type: "line" as const,
+                data: twin.map(p => p.value),
+                connectNulls: false,
+                showSymbol: false,
+                lineStyle: { width: 1.25, color: theme.series[1] },
+                itemStyle: { color: theme.series[1] },
+                emphasis: { disabled: true },
+                z: 1,
+              },
+            ]
+          : []),
       ],
     } as EChartsOption;
-  }, [daily, ratio, unit, theme]);
+  }, [daily, ratio, unit, label, compare, theme]);
 
   return (
     <ReactECharts

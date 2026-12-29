@@ -30,6 +30,7 @@ import {
 import { BASIS_NAMES, RatioCard } from "./ratio-card";
 import {
   axisBounds,
+  COUNTERPARTS,
   formatRatio,
   fromYear,
   latestYearOf,
@@ -199,13 +200,21 @@ export function RatiosPage({ ticker }: { ticker: string }) {
   }, [ticker, view.dailyBasis]);
 
   const { daily: dailyRatio, dailyRange, dailyBasis } = view;
+  // The ratio's trailing or forward twin, drawn beside it where asked for
+  // and the catalog has it.
+  const twinKey = COUNTERPARTS[dailyRatio] ?? null;
+  const twinDefinition = useMemo(
+    () => (catalog ?? []).find(d => d.key === twinKey) ?? null,
+    [catalog, twinKey]
+  );
+  const drawnTwin = view.compare && twinDefinition ? twinDefinition.key : null;
   useEffect(() => {
     let cancelled = false;
     setDailyLoading(true);
     setDailyError(null);
     RatiosService.getDaily({
       ticker,
-      ratios: [dailyRatio],
+      ratios: drawnTwin ? [dailyRatio, drawnTwin] : [dailyRatio],
       range: dailyRange,
       basis: dailyBasis,
       stats: true,
@@ -226,7 +235,7 @@ export function RatiosPage({ ticker }: { ticker: string }) {
     return () => {
       cancelled = true;
     };
-  }, [ticker, dailyRatio, dailyRange, dailyBasis]);
+  }, [ticker, dailyRatio, drawnTwin, dailyRange, dailyBasis]);
 
   const definitions = useMemo(
     () => new Map((catalog ?? []).map(d => [d.key, d])),
@@ -255,6 +264,14 @@ export function RatiosPage({ ticker }: { ticker: string }) {
     [catalog, periods, view.timeline, view.basis, fromFiscalYear]
   );
   const dailyDefinition = definitions.get(view.daily) ?? null;
+  // Drawn only once the response holds it, so a reload never draws a stale line.
+  const compare = useMemo(
+    () =>
+      drawnTwin && twinDefinition && daily?.ratios.includes(drawnTwin)
+        ? { ratio: drawnTwin, label: twinDefinition.label }
+        : null,
+    [drawnTwin, twinDefinition, daily]
+  );
   const stats = daily?.stats?.[view.daily] ?? null;
   const bounds = axisBounds(stats);
   const headline = latest
@@ -357,6 +374,20 @@ export function RatiosPage({ ticker }: { ticker: string }) {
                   value={view.dailyBasis}
                   onChange={value => update({ ...view, dailyBasis: value })}
                 />
+                {twinDefinition && (
+                  <label
+                    className={cn("flex items-center gap-2 text-sm", SECONDARY)}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={view.compare}
+                      onChange={e =>
+                        update({ ...view, compare: e.target.checked })
+                      }
+                    />
+                    Beside {twinDefinition.label}
+                  </label>
+                )}
               </div>
               {dailyError && (
                 <p className="text-sm text-red-600 dark:text-red-400">
@@ -417,13 +448,48 @@ export function RatiosPage({ ticker }: { ticker: string }) {
                       )}
                     </p>
                   )}
-                  {daily.rows.some(r => r.values[view.daily] !== null) ? (
-                    <ValuationChart
-                      daily={daily}
-                      ratio={view.daily}
-                      unit={dailyDefinition.unit}
-                      theme={theme}
-                    />
+                  {daily.rows.some(
+                    r =>
+                      r.values[view.daily] !== null ||
+                      (compare !== null && r.values[compare.ratio] !== null)
+                  ) ? (
+                    <>
+                      <ValuationChart
+                        daily={daily}
+                        ratio={view.daily}
+                        unit={dailyDefinition.unit}
+                        label={dailyDefinition.label}
+                        compare={compare}
+                        theme={theme}
+                      />
+                      {compare && (
+                        <div
+                          className={cn(
+                            "flex flex-wrap items-center gap-x-4 text-xs",
+                            SECONDARY
+                          )}
+                        >
+                          {[
+                            {
+                              label: dailyDefinition.label,
+                              color: theme.series[0],
+                            },
+                            { label: compare.label, color: theme.series[1] },
+                          ].map(item => (
+                            <span
+                              key={item.label}
+                              className="flex items-center gap-1.5"
+                            >
+                              <span
+                                className="inline-block h-0.5 w-4"
+                                style={{ background: item.color }}
+                              />
+                              {item.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </>
                   ) : (
                     <p className={cn("py-12 text-center text-sm", SECONDARY)}>
                       No values in this range.
@@ -441,6 +507,12 @@ export function RatiosPage({ ticker }: { ticker: string }) {
                     {dailyDefinition &&
                       bounds.min !== null &&
                       ` · the axis stops at ${formatRatio(bounds.min, dailyDefinition.unit, daily.currency)}, and lower days run off its bottom`}
+                    {compare &&
+                      ` · the band and median are ${dailyDefinition.label}'s`}
+                    {compare &&
+                      (compare.ratio.startsWith("forward_")
+                        ? ` · ${compare.label} divides by the analysts' consensus for the next twelve months, as known each day`
+                        : ` · ${dailyDefinition.label} divides by the analysts' consensus for the next twelve months, as known each day`)}
                     {" · dotted lines: a new period's figures take effect · "}
                     {DAILY_BASIS_NOTES[daily.basis]}
                   </p>
