@@ -325,6 +325,83 @@ export function periodOptions(
   return { ahead, reported, longTerm };
 }
 
+/**
+ * One axis holds one currency: the snapshots in the currency the latest one
+ * names that names any, and those that name none (the provider's pages
+ * before about 2010), read as it. The rest are left out, by currency:
+ * TSMC's archived revenue is in US dollars and its live revenue in New
+ * Taiwan dollars, ASML's archived EPS in dollars and its live EPS in euros.
+ */
+export function inOneCurrency(snapshots: Estimate[]): {
+  snapshots: Estimate[];
+  currency: string | null;
+  leftOut: Array<{ currency: string; count: number }>;
+  unnamed: number;
+} {
+  let latest: Estimate | null = null;
+  for (const s of snapshots) {
+    if (s.currency && (!latest || s.as_of >= latest.as_of)) latest = s;
+  }
+  const currency = latest?.currency ?? null;
+  const kept: Estimate[] = [];
+  const out = new Map<string, number>();
+  let unnamed = 0;
+  for (const s of snapshots) {
+    if (!s.currency) {
+      kept.push(s);
+      unnamed += 1;
+    } else if (s.currency === currency) {
+      kept.push(s);
+    } else {
+      out.set(s.currency, (out.get(s.currency) ?? 0) + 1);
+    }
+  }
+  return {
+    snapshots: kept,
+    currency,
+    leftOut: [...out.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([c, count]) => ({ currency: c, count })),
+    // Only worth saying beside snapshots that do name the currency.
+    unnamed: currency ? unnamed : 0,
+  };
+}
+
+/** A quarter's place on the surprises chart, its surprise if one is stored. */
+export interface QuarterSlot {
+  fiscalYear: number;
+  fiscalQuarter: number;
+  surprise: Surprise | null;
+}
+
+/**
+ * Every fiscal quarter from the first to the last, in order: a quarter with
+ * nothing stored keeps its place as an empty slot, so a missing quarter
+ * shows as a gap instead of closing up (Apple's third and fourth quarters
+ * of fiscal 2025, which Yahoo's record stops before and its live figures
+ * start after).
+ */
+export function quarterSlots(quarters: Surprise[]): QuarterSlot[] {
+  const index = (fy: number, fq: number) => fy * 4 + fq - 1;
+  const byIndex = new Map<number, Surprise>();
+  for (const q of quarters) {
+    byIndex.set(index(q.fiscal_year, q.fiscal_quarter), q);
+  }
+  if (byIndex.size === 0) return [];
+  const keys = [...byIndex.keys()];
+  const first = Math.min(...keys);
+  const last = Math.max(...keys);
+  const slots: QuarterSlot[] = [];
+  for (let i = first; i <= last; i++) {
+    slots.push({
+      fiscalYear: Math.floor(i / 4),
+      fiscalQuarter: (i % 4) + 1,
+      surprise: byIndex.get(i) ?? null,
+    });
+  }
+  return slots;
+}
+
 /** The quarters with a consensus or an actual, from a fiscal year on. */
 export function surprisesFrom(
   surprises: Surprise[],

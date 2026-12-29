@@ -7,7 +7,13 @@ import type { ChartTheme } from "@/components/kpis/kpi-theme";
 import { dayLabel, escapeHtml } from "@/components/prices/price-model";
 import { endLabel, fiscalLabel, periodLabel } from "@/lib/fiscal-period";
 import type { Surprise } from "@/lib/services/estimates";
-import { formatChange, formatEstimate, ownEps } from "./estimate-model";
+import {
+  formatChange,
+  formatEstimate,
+  ownEps,
+  type QuarterSlot,
+  quarterSlots,
+} from "./estimate-model";
 
 interface SurprisesChartProps {
   quarters: Surprise[];
@@ -28,7 +34,8 @@ const LABEL_EVERY_UP_TO = 24;
 /**
  * Each quarter's EPS as the provider reports it, a bar, with the final
  * consensus before the results as a mark across it: a bar past its mark
- * beat the analysts. Both are on today's share count.
+ * beat the analysts. Both are on today's share count. Every quarter from the
+ * first to the last has its place, so one with nothing stored is a gap.
  */
 export function SurprisesChart({
   quarters,
@@ -37,20 +44,19 @@ export function SurprisesChart({
   onPick,
   theme,
 }: SurprisesChartProps) {
-  const live = useRef({ quarters, onPick });
-  live.current = { quarters, onPick };
+  const slots = useMemo(() => quarterSlots(quarters), [quarters]);
+  const live = useRef({ slots, onPick });
+  live.current = { slots, onPick };
 
   const option = useMemo<EChartsOption>(() => {
     const format = (value: number) => formatEstimate(value, "eps", symbol);
-    const labels = quarters.map(q =>
-      fiscalLabel(q.fiscal_year, q.fiscal_quarter)
-    );
+    const labels = slots.map(q => fiscalLabel(q.fiscalYear, q.fiscalQuarter));
     const beat = theme.series[2];
     const missed = theme.series[7];
-    const isSelected = (q: Surprise) =>
+    const isSelected = (q: QuarterSlot) =>
       selected !== null &&
-      q.fiscal_year === selected.fiscalYear &&
-      q.fiscal_quarter === selected.fiscalQuarter;
+      q.fiscalYear === selected.fiscalYear &&
+      q.fiscalQuarter === selected.fiscalQuarter;
     return {
       animation: false,
       grid: { left: 4, right: 16, top: 12, bottom: 4, containLabel: true },
@@ -63,13 +69,12 @@ export function SurprisesChart({
           color: theme.textSecondary,
           fontSize: 11,
           hideOverlap: true,
-          ...(quarters.length > LABEL_EVERY_UP_TO
+          ...(slots.length > LABEL_EVERY_UP_TO
             ? {
                 // A year's first quarter names the year; the rest are ticks.
-                interval: (index: number) =>
-                  quarters[index]?.fiscal_quarter === 1,
+                interval: (index: number) => slots[index]?.fiscalQuarter === 1,
                 formatter: (_: string, index: number) =>
-                  `FY${quarters[index]?.fiscal_year ?? ""}`,
+                  `FY${slots[index]?.fiscalYear ?? ""}`,
               }
             : {}),
         },
@@ -96,10 +101,17 @@ export function SurprisesChart({
         axisPointer: { type: "shadow" },
         formatter: (raw: unknown) => {
           const params = (Array.isArray(raw) ? raw : [raw]) as TooltipParam[];
-          const quarter = quarters[params[0]?.dataIndex ?? -1];
-          if (!quarter) return "";
+          const slot = slots[params[0]?.dataIndex ?? -1];
+          if (!slot) return "";
           const muted = (text: string) =>
             `<span style="color:${theme.textSecondary}">${escapeHtml(text)}</span>`;
+          const quarter = slot.surprise;
+          if (!quarter) {
+            return [
+              `<div>${muted(fiscalLabel(slot.fiscalYear, slot.fiscalQuarter))}</div>`,
+              `<div style="margin-top:2px">${muted("No consensus or actual stored for this quarter")}</div>`,
+            ].join("");
+          }
           const label = periodLabel(
             fiscalLabel(quarter.fiscal_year, quarter.fiscal_quarter),
             endLabel(quarter.period_end)
@@ -145,27 +157,31 @@ export function SurprisesChart({
         {
           type: "bar" as const,
           name: "Actual",
-          data: quarters.map(q => ({
-            value: q.actual,
-            itemStyle: {
-              color:
-                q.actual === null || q.estimate === null
-                  ? theme.axis
-                  : q.actual >= q.estimate
-                    ? beat
-                    : missed,
-              opacity: selected === null || isSelected(q) ? 1 : 0.55,
-            },
-          })),
+          data: slots.map(slot => {
+            const q = slot.surprise;
+            if (!q) return { value: null };
+            return {
+              value: q.actual,
+              itemStyle: {
+                color:
+                  q.actual === null || q.estimate === null
+                    ? theme.axis
+                    : q.actual >= q.estimate
+                      ? beat
+                      : missed,
+                opacity: selected === null || isSelected(slot) ? 1 : 0.55,
+              },
+            };
+          }),
           barMaxWidth: 18,
           emphasis: { disabled: true },
         },
         {
           type: "scatter" as const,
           name: "Consensus",
-          data: quarters.map(q => q.estimate),
+          data: slots.map(slot => slot.surprise?.estimate ?? null),
           symbol: "rect",
-          symbolSize: [quarters.length > 40 ? 6 : 14, 2],
+          symbolSize: [slots.length > 40 ? 6 : 14, 2],
           itemStyle: { color: theme.text },
           emphasis: { disabled: true },
           silent: true,
@@ -173,7 +189,7 @@ export function SurprisesChart({
         },
       ],
     } as EChartsOption;
-  }, [quarters, symbol, selected, theme]);
+  }, [slots, symbol, selected, theme]);
 
   return (
     <ReactECharts
@@ -192,7 +208,7 @@ export function SurprisesChart({
               { xAxisIndex: 0 },
               event.offsetX
             ) as number;
-            const quarter = live.current.quarters[Math.round(index)];
+            const quarter = live.current.slots[Math.round(index)]?.surprise;
             if (quarter) live.current.onPick(quarter);
           });
       }}
