@@ -35,6 +35,7 @@ import {
   formatChange,
   formatEstimate,
   growthOverYearAgo,
+  inOneCurrency,
   LONG_TERM,
   ORIGIN_NAMES,
   ORIGIN_NOTES,
@@ -287,20 +288,33 @@ export function EstimatesPage({ ticker }: { ticker: string }) {
   }, [ticker, view.metric, selectedKey]);
 
   const table = consensus ? consensusRows(consensus) : null;
+  // One axis holds one currency: the snapshots in the latest one's.
+  const drawn = useMemo(
+    () => (history ? inOneCurrency(history.snapshots) : null),
+    [history]
+  );
   const steps = useMemo(
     () =>
-      history
+      history && drawn
         ? asKnownSteps(
-            history.snapshots,
+            drawn.snapshots,
             history.reported_on,
             new Date().toISOString().slice(0, 10)
           )
         : [],
-    [history]
+    [history, drawn]
   );
   const moved = revision(steps);
   const historyMetric = history?.metric ?? "eps";
-  const historySymbol = currencySymbol(history?.snapshots[0]?.currency ?? null);
+  const historySymbol = currencySymbol(drawn?.currency ?? null);
+  // A quarter's actual is drawn beside the consensus in the same currency.
+  const historySurprise =
+    history?.surprise &&
+    (!history.surprise.currency ||
+      !drawn?.currency ||
+      history.surprise.currency === drawn.currency)
+      ? history.surprise
+      : null;
   const formatHistory = (value: number) =>
     formatEstimate(value, historyMetric, historySymbol);
   const selectedOption =
@@ -607,13 +621,13 @@ export function EstimatesPage({ ticker }: { ticker: string }) {
                       {` · ${formatChange(moved.percent)}`}
                     </span>
                   )}
-                  {history.surprise?.actual !== null &&
-                    history.surprise?.actual !== undefined &&
+                  {historySurprise?.actual !== null &&
+                    historySurprise?.actual !== undefined &&
                     history.metric === "eps" && (
                       <>
                         <span className={SECONDARY}> · actual </span>
                         <span className="font-medium tabular-nums">
-                          {formatHistory(history.surprise.actual)}
+                          {formatHistory(historySurprise.actual)}
                         </span>
                       </>
                     )}
@@ -627,7 +641,7 @@ export function EstimatesPage({ ticker }: { ticker: string }) {
                     symbol={historySymbol}
                     resultsOn={resultsOn}
                     resultsExpected={!history.reported_on && Boolean(expected)}
-                    surprise={history.surprise}
+                    surprise={historySurprise}
                     picked={picked}
                     onPick={setPicked}
                     theme={theme}
@@ -652,6 +666,19 @@ export function EstimatesPage({ ticker }: { ticker: string }) {
                       </span>
                     ))}
                   </div>
+                  {drawn && (drawn.leftOut.length > 0 || drawn.unnamed > 0) && (
+                    <p className={cn("text-xs", SECONDARY)}>
+                      {drawn.leftOut.length > 0 &&
+                        `Left out, in another currency than the latest snapshot's ${drawn.currency}: ${drawn.leftOut
+                          .map(
+                            l =>
+                              `${l.count} snapshot${l.count === 1 ? "" : "s"} in ${l.currency}`
+                          )
+                          .join(", ")}. `}
+                      {drawn.unnamed > 0 &&
+                        `${drawn.unnamed} snapshot${drawn.unnamed === 1 ? " names" : "s name"} no currency and ${drawn.unnamed === 1 ? "is" : "are"} read as ${drawn.currency}.`}
+                    </p>
+                  )}
                 </>
               )}
               {history && steps.length === 0 && !historyLoading && (
