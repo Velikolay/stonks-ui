@@ -274,6 +274,10 @@ export function RatiosPage({ ticker }: { ticker: string }) {
   );
   const stats = daily?.stats?.[view.daily] ?? null;
   const bounds = axisBounds(stats);
+  // The figure whose days at or below zero the chart tints, where it has any.
+  const notMeaningful =
+    daily?.gaps?.[view.daily]?.find(g => g.reason === "not_positive")
+      ?.figures ?? null;
   const headline = latest
     ? HEADLINE.filter(key => typeof latest.market[key] === "number")
     : [];
@@ -503,10 +507,12 @@ export function RatiosPage({ ticker }: { ticker: string }) {
                       " · the shaded band is the middle half of the window's days"}
                     {dailyDefinition &&
                       bounds.max !== null &&
-                      ` · the axis stops at ${formatRatio(bounds.max, dailyDefinition.unit, daily.currency)}, and higher days run off its top`}
+                      ` · the axis stops at ${formatRatio(bounds.max, dailyDefinition.unit, daily.currency)}, and higher days run along its top, dashed, their highest marked`}
                     {dailyDefinition &&
                       bounds.min !== null &&
-                      ` · the axis stops at ${formatRatio(bounds.min, dailyDefinition.unit, daily.currency)}, and lower days run off its bottom`}
+                      ` · the axis stops at ${formatRatio(bounds.min, dailyDefinition.unit, daily.currency)}, and lower days run along its bottom, dashed, their lowest marked`}
+                    {notMeaningful &&
+                      ` · tinted: days without a ${dailyDefinition.label}, its ${notMeaningful} at or below zero`}
                     {compare &&
                       ` · the band and median are ${dailyDefinition.label}'s`}
                     {compare &&
