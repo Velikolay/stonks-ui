@@ -9,6 +9,7 @@ export type EstimatePeriod = "quarter" | "year" | "long_term";
 /**
  * Where a snapshot came from: the provider's live response, its record of
  * an earlier day's mean (`trend`), the Internet Archive's copy of its page,
+ * that copy's record of the mean 7 to 90 days before it (`archive_trend`),
  * or a public page an agent read (`manual`).
  */
 export type EstimateOrigin =
@@ -16,6 +17,7 @@ export type EstimateOrigin =
   | "trend"
   | "history"
   | "archive"
+  | "archive_trend"
   | "manual";
 
 /** One period's consensus over a run of days on which it stood unchanged. */

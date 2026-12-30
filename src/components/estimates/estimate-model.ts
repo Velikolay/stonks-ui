@@ -20,6 +20,7 @@ export const ORIGIN_NAMES: Record<EstimateOrigin, string> = {
   trend: "Provider's trend",
   history: "Provider's record",
   archive: "Archived page",
+  archive_trend: "Archived page's trend",
   manual: "Public page",
 };
 
@@ -29,6 +30,8 @@ export const ORIGIN_NOTES: Record<EstimateOrigin, string> = {
   trend: "the provider's record of its mean 7 to 90 days before",
   history: "the provider's record of each quarter",
   archive: "the Internet Archive's copy of the provider's page",
+  archive_trend:
+    "an archived copy's record of the provider's mean 7 to 90 days before it",
   manual: "a public page an agent read, for a year the provider does not serve",
 };
 

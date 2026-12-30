@@ -19,13 +19,15 @@ import {
   stepPoints,
 } from "./estimate-model";
 
-/** The origins in the order their markers are drawn and named. */
+/** The origins in the order their markers are drawn and named; a new
+ * origin goes last, so the others keep their colors. */
 export const ORIGIN_ORDER: EstimateOrigin[] = [
   "provider",
   "trend",
   "archive",
   "manual",
   "history",
+  "archive_trend",
 ];
 
 /** An origin's marker color: the line's own hue is kept for the line. */

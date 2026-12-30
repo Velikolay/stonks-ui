@@ -709,7 +709,8 @@ export function EstimatesPage({ ticker }: { ticker: string }) {
                           rel="noreferrer"
                           className="underline underline-offset-2"
                         >
-                          {picked.snapshot.origin === "archive"
+                          {picked.snapshot.origin === "archive" ||
+                          picked.snapshot.origin === "archive_trend"
                             ? "Open the archived copy"
                             : "Open the page"}
                         </a>
