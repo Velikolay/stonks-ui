@@ -39,6 +39,7 @@ import {
   LONG_TERM,
   ORIGIN_NAMES,
   ORIGIN_NOTES,
+  originLabel,
   parsePeriodKey,
   type PeriodOption,
   periodKey,
@@ -106,7 +107,7 @@ function SourceCell({ estimates }: { estimates: Array<Estimate | null> }) {
     <span className="whitespace-nowrap">
       {shown
         .filter(e => {
-          const key = `${e.origin}|${e.source_url ?? ""}`;
+          const key = `${e.origin}|${e.source}|${e.source_url ?? ""}`;
           if (seen.has(key)) return false;
           seen.add(key);
           return true;
@@ -122,11 +123,11 @@ function SourceCell({ estimates }: { estimates: Array<Estimate | null> }) {
                 title={e.quote ?? undefined}
                 className="underline underline-offset-2"
               >
-                {ORIGIN_NAMES[e.origin]}
+                {originLabel(e.origin, e.source)}
               </a>
             ) : (
               <span title={ORIGIN_NOTES[e.origin]}>
-                {ORIGIN_NAMES[e.origin]}
+                {originLabel(e.origin, e.source)}
               </span>
             )}
           </span>
@@ -695,7 +696,7 @@ export function EstimatesPage({ ticker }: { ticker: string }) {
                       {formatHistory(picked.snapshot.mean)}
                     </span>
                     <span className={SECONDARY}>
-                      {` from ${dayLabel(picked.start)} to ${dayLabel(picked.end)} · ${ORIGIN_NAMES[picked.snapshot.origin]}: ${ORIGIN_NOTES[picked.snapshot.origin]}`}
+                      {` from ${dayLabel(picked.start)} to ${dayLabel(picked.end)} · ${originLabel(picked.snapshot.origin, picked.snapshot.source)}: ${ORIGIN_NOTES[picked.snapshot.origin]}`}
                       {picked.snapshot.as_of === picked.snapshot.seen_through
                         ? `, seen ${dayLabel(picked.snapshot.as_of)}`
                         : `, seen ${dayLabel(picked.snapshot.as_of)} to ${dayLabel(picked.snapshot.seen_through)}`}
@@ -710,7 +711,8 @@ export function EstimatesPage({ ticker }: { ticker: string }) {
                           className="underline underline-offset-2"
                         >
                           {picked.snapshot.origin === "archive" ||
-                          picked.snapshot.origin === "archive_trend"
+                          picked.snapshot.origin === "archive_trend" ||
+                          picked.snapshot.origin === "other_site"
                             ? "Open the archived copy"
                             : "Open the page"}
                         </a>
