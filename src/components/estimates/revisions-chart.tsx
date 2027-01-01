@@ -14,6 +14,7 @@ import {
   axisDigits,
   formatEstimate,
   ORIGIN_NAMES,
+  originLabel,
   type Step,
   stepOn,
   stepPoints,
@@ -28,6 +29,7 @@ export const ORIGIN_ORDER: EstimateOrigin[] = [
   "manual",
   "history",
   "archive_trend",
+  "other_site",
 ];
 
 /** An origin's marker color: the line's own hue is kept for the line. */
@@ -211,7 +213,7 @@ export function RevisionsChart({
             );
             const said = [
               s.analysts !== null ? `${s.analysts} analysts` : null,
-              ORIGIN_NAMES[s.origin],
+              originLabel(s.origin, s.source),
               s.as_of === s.seen_through
                 ? `seen ${dayLabel(s.as_of)}`
                 : `seen ${dayLabel(s.as_of)} to ${dayLabel(s.seen_through)}`,

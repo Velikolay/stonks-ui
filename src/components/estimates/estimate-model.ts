@@ -21,6 +21,7 @@ export const ORIGIN_NAMES: Record<EstimateOrigin, string> = {
   history: "Provider's record",
   archive: "Archived page",
   archive_trend: "Archived page's trend",
+  other_site: "Another site's archived page",
   manual: "Public page",
 };
 
@@ -32,8 +33,23 @@ export const ORIGIN_NOTES: Record<EstimateOrigin, string> = {
   archive: "the Internet Archive's copy of the provider's page",
   archive_trend:
     "an archived copy's record of the provider's mean 7 to 90 days before it",
+  other_site:
+    "the Internet Archive's copy of another site's consensus, where no copy of the provider's is known",
   manual: "a public page an agent read, for a year the provider does not serve",
 };
+
+/** The sites whose archived pages are read, by their `source`. */
+export const SITE_NAMES: Record<string, string> = {
+  stockanalysis: "stockanalysis.com",
+  marketwatch: "MarketWatch",
+  barrons: "Barron's",
+};
+
+/** An origin's name, with its site where the origin is another site's page. */
+export function originLabel(origin: EstimateOrigin, source: string): string {
+  const site = origin === "other_site" ? SITE_NAMES[source] : undefined;
+  return site ? `${ORIGIN_NAMES[origin]} (${site})` : ORIGIN_NAMES[origin];
+}
 
 /** "2027:1" for a quarter, "2027:0" for a year, "long_term" for the rate. */
 export type PeriodKey = string;
