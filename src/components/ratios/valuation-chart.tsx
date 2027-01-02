@@ -15,6 +15,7 @@ import type { DailyRatios, RatioUnit } from "@/lib/services/ratios";
 import {
   type AxisBounds,
   axisBounds,
+  approximateFigures,
   dailyPoints,
   formatRatio,
   gapOn,
@@ -280,8 +281,19 @@ export function ValuationChart({
                       )
                 }</div>`
               : "";
+          // Approximate where the ratio shown, or the one beside it, reads a
+          // figure of the base from a stand-in: Walmart's P/tangible book,
+          // not its P/E.
+          const standIns = base
+            ? [
+                ...new Set([
+                  ...approximateFigures(base, ratio),
+                  ...(compare ? approximateFigures(base, compare.ratio) : []),
+                ]),
+              ]
+            : [];
           const on = base
-            ? `<div style="margin-top:2px">${muted(`On ${fiscalLabel(base.fiscal_year, base.fiscal_quarter || null)} figures${base.approximate ? ", approximate" : ""}`)}</div>`
+            ? `<div style="margin-top:2px">${muted(`On ${fiscalLabel(base.fiscal_year, base.fiscal_quarter || null)} figures${standIns.length > 0 ? `, approximate ${standIns.join(", ")}` : ""}`)}</div>`
             : "";
           return `<div>${muted(barLabel(point.date, daily.interval))}</div><div style="margin-top:2px">${value}</div>${second}${on}`;
         },

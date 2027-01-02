@@ -29,6 +29,7 @@ import {
 } from "@/lib/services/ratios";
 import { BASIS_NAMES, RatioCard } from "./ratio-card";
 import {
+  approximateFigures,
   axisBounds,
   COUNTERPARTS,
   formatRatio,
@@ -281,6 +282,15 @@ export function RatiosPage({ ticker }: { ticker: string }) {
   const headline = latest
     ? HEADLINE.filter(key => typeof latest.market[key] === "number")
     : [];
+  // The tiles that read a figure of the base from a stand-in, each with
+  // that figure: Walmart's P/tangible book, not its P/E.
+  const approximateHeadline = latest
+    ? headline.flatMap(key => {
+        const figures = approximateFigures(latest, key);
+        const label = definitions.get(key)?.label ?? key;
+        return figures.length > 0 ? [`${label} (${figures.join(", ")})`] : [];
+      })
+    : [];
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -335,8 +345,8 @@ export function RatiosPage({ ticker }: { ticker: string }) {
               Close of {dayLabel(latest.date)}
               {latest.fiscal_year !== null &&
                 ` · on ${fiscalLabel(latest.fiscal_year, latest.fiscal_quarter || null)} figures`}
-              {latest.approximate &&
-                " · approximate: shares outstanding from the weighted average count"}
+              {approximateHeadline.length > 0 &&
+                ` · approximate: ${approximateHeadline.join("; ")}`}
               {latest.currency && ` · ${latest.currency}`}
             </p>
           </div>

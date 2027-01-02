@@ -84,7 +84,11 @@ export interface RatioValue {
   original_value: number | null;
   /** Of an amount (free cash flow, market cap, a per-share figure). */
   currency: string | null;
-  /** It reads shares outstanding from the weighted average count. */
+  /**
+   * An input it reads stands in for a figure the company does not print
+   * (shares outstanding from the weighted average count, Walmart's
+   * intangible assets from its indefinite-lived alone).
+   */
   approximate: boolean;
   /** With `components`: the two figures it divides, and every input row. */
   numerator?: number | null;
@@ -129,7 +133,13 @@ export interface RatioBase {
   effective_date: string;
   fiscal_year: number;
   fiscal_quarter: number;
+  /** A ratio asked for reads a figure of this base from a stand-in. */
   approximate: boolean;
+  /**
+   * Each ratio asked for that does, with those figures in words ("tangible
+   * book equity"); absent from an API before it was served.
+   */
+  approximate_ratios?: Record<string, string[]>;
 }
 
 /**
@@ -191,7 +201,10 @@ export interface LatestRatios {
   /** The period whose figures the market ratios divide by that day. */
   fiscal_year: number | null;
   fiscal_quarter: number | null;
+  /** A market ratio given reads a figure of the base from a stand-in. */
   approximate: boolean;
+  /** Each that does, with those figures in words, as `RatioBase` gives them. */
+  approximate_ratios?: Record<string, string[]>;
   market: Record<string, number | null>;
   /** Each trailing-twelve-month ratio at its latest period with a value. */
   ttm: Record<string, LatestPeriodRatio>;
