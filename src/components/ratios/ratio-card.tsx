@@ -14,6 +14,7 @@ import {
 } from "@/lib/services/ratios";
 import { pointLabel, RatioChart } from "./ratio-chart";
 import {
+  APPROXIMATE_PERIOD,
   type CardSpec,
   currencySymbol,
   drawnAsBars,
@@ -281,9 +282,7 @@ export function RatioCard({
                   point.other !== null
                     ? `${BASIS_NAMES[otherBasis]}: ${formatRatio(point.other, definition.unit, point.currency)}`
                     : "",
-                  point.approximate
-                    ? "approximate: shares outstanding from the weighted average count"
-                    : "",
+                  point.approximate ? `approximate: ${APPROXIMATE_PERIOD}` : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}

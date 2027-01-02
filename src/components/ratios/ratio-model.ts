@@ -92,6 +92,26 @@ export interface RatioPoint {
   other: number | null;
 }
 
+/**
+ * The figures a market ratio reads from a stand-in on a daily base, in
+ * words, or none. An API before `approximate_ratios` flagged only shares
+ * outstanding from the weighted average count, for every ratio.
+ */
+export function approximateFigures(
+  base: {
+    approximate: boolean;
+    approximate_ratios?: Record<string, string[]>;
+  },
+  ratio: string
+): string[] {
+  if (base.approximate_ratios) return base.approximate_ratios[ratio] ?? [];
+  return base.approximate ? ["shares outstanding"] : [];
+}
+
+/** The text an approximate period value carries: its inputs say which. */
+export const APPROXIMATE_PERIOD =
+  "an input stands in for a figure the company does not print";
+
 /** Restated is the API's `value`; as first printed is `original_value`. */
 export function valueOn(value: RatioValue, basis: RatioBasis): number | null {
   return basis === "original" ? value.original_value : value.value;

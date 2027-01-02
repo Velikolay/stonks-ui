@@ -8,6 +8,7 @@ import type { ChartTheme } from "@/components/kpis/kpi-theme";
 import { escapeHtml } from "@/components/prices/price-model";
 import type { RatioGranularity, RatioUnit } from "@/lib/services/ratios";
 import {
+  APPROXIMATE_PERIOD,
   formatRatio,
   ordersBetween,
   periodOfOrder,
@@ -113,8 +114,8 @@ export function RatioChart({
           }
       : {};
 
-    // An approximate value (shares outstanding from the weighted count) is
-    // drawn paler, a hollow point on a line.
+    // An approximate value (an input stands in for a figure the company
+    // does not print) is drawn paler, a hollow point on a line.
     const series = bars
       ? {
           type: "bar" as const,
@@ -241,7 +242,7 @@ export function RatioChart({
           }
           if (point.approximate) {
             lines.push(
-              `<div style="margin-top:2px">${muted("Approximate: shares outstanding from the weighted average count")}</div>`
+              `<div style="margin-top:2px">${muted(`Approximate: ${APPROXIMATE_PERIOD}`)}</div>`
             );
           }
           lines.push(
